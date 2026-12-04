@@ -25,25 +25,31 @@ def parameter_record_stats(observations):
     return result
 
 
-def interval_bubbles(observations, *, max_bins=10):
+def interval_bubbles(observations, *, max_bins=10, edges=None):
     """Input tuples: (finite value, target key, NG/OK group, source record key)."""
     values = sorted({row[0] for row in observations})
     result = {"strategy": "equal_width", "max_bins": max_bins,
               "denominator": "distinct_target_products_within_interval",
               "size_metric": "product_count", "range_min": None, "range_max": None,
               "covered_products": 0, "bins": []}
-    if not values:
-        return result
-    low, high = values[0], values[-1]
-    count = min(max_bins, len(values))
-    if low == high:
-        edges = [low, high]
+    if edges is not None:
+        edges = list(edges)
+        if len(edges) < 2:
+            return result
+        low, high = edges[0], edges[-1]
     else:
-        span = high - low
-        edges = [low + span * i / count if math.isfinite(span)
-                 else low * (1 - i / count) + high * (i / count) for i in range(count + 1)]
-        edges[0], edges[-1] = low, high
-        edges = sorted(set(edges))
+        if not values:
+            return result
+        low, high = values[0], values[-1]
+        count = min(max_bins, len(values))
+        if low == high:
+            edges = [low, high]
+        else:
+            span = high - low
+            edges = [low + span * i / count if math.isfinite(span)
+                     else low * (1 - i / count) + high * (i / count) for i in range(count + 1)]
+            edges[0], edges[-1] = low, high
+            edges = sorted(set(edges))
     buckets = [{"NG": set(), "OK": set(), "records": set(), "codes": set(), "associations": 0}
                for _ in range(len(edges) - 1)]
     covered = set()

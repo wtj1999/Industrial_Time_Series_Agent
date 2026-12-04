@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
@@ -10,34 +11,43 @@ import { ArrowUp, FileUp, Loader2, Paperclip, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/utils/cn';
 
-interface Props {
+interface ChatInputOptions {
   streaming: boolean;
+  disabled?: boolean;
   injectedText?: string;
   onConsumeInjected?: () => void;
-  onSubmit: (text: string, file: File | null) => void;
   onStop?: () => void;
-  allowFileUpload?: boolean;
   placeholder?: string;
   footerText?: string;
   busyText?: string;
+  stopTitle?: string;
 }
+
+type Props = ChatInputOptions & (
+  | { imageAttachments: true; onSubmit: (text: string, images: File[]) => Promise<boolean>; allowFileUpload?: never }
+  | { imageAttachments?: false; onSubmit: (text: string, file: File | null) => void; allowFileUpload?: boolean }
+);
 
 const MAX_FILE_MB = 100;
 const ALLOWED_EXTS = ['.csv', '.xlsx', '.parquet'];
+const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
+const extension = (file: File) => `.${file.name.split('.').pop()?.toLowerCase()}`;
 
-export function ChatInput({
-  streaming,
-  injectedText,
-  onConsumeInjected,
-  onSubmit,
-  onStop,
-  allowFileUpload = true,
-  placeholder,
-  footerText,
-  busyText,
-}: Props) {
+export function ChatInput(props: Props) {
+  const {
+    streaming,
+    disabled = false,
+    injectedText,
+    onConsumeInjected,
+    onStop,
+    allowFileUpload = true,
+    placeholder,
+    footerText,
+    busyText,
+    stopTitle = '停止生成',
+  } = props;
   const [text, setText] = useState('');
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
@@ -58,11 +68,20 @@ export function ChatInput({
   }, [text]);
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0] ?? null;
+    const selected = Array.from(e.target.files ?? []);
+    e.target.value = '';
     setError(null);
+    if (props.imageAttachments) {
+      if (selected.some(file => !IMAGE_EXTS.includes(extension(file)))) {
+        setError('请添加 PNG、JPEG、WebP 或 GIF 图片');
+        return;
+      }
+      setFiles(current => [...current, ...selected]);
+      return;
+    }
+    const f = selected[0];
     if (f) {
-      const ext = '.' + (f.name.split('.').pop() ?? '').toLowerCase();
-      if (!ALLOWED_EXTS.includes(ext)) {
+      if (!ALLOWED_EXTS.includes(extension(f))) {
         setError(`仅支持 ${ALLOWED_EXTS.join(' / ')} 格式`);
         return;
       }
@@ -71,25 +90,36 @@ export function ChatInput({
         return;
       }
     }
-    setFile(f);
-    e.target.value = '';
+    setFiles(f ? [f] : []);
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const images = Array.from(event.clipboardData.files).filter(file => IMAGE_EXTS.includes(extension(file)));
+    if (images.length === 0) return;
+    event.preventDefault();
+    setError(null);
+    setFiles(current => [...current, ...images]);
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (streaming) return;
+    if (streaming || disabled) return;
     const trimmed = text.trim();
-    if (!trimmed && !file) return;
-    onSubmit(trimmed, file);
+    if (!trimmed && files.length === 0) return;
+    if (props.imageAttachments) {
+      if (!await props.onSubmit(trimmed, files)) return;
+    } else {
+      props.onSubmit(trimmed, files[0] ?? null);
+    }
     setText('');
-    setFile(null);
+    setFiles([]);
     setError(null);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      handleSubmit(e as unknown as FormEvent);
+      void handleSubmit(e as unknown as FormEvent);
     }
   };
 
@@ -103,23 +133,24 @@ export function ChatInput({
             error ? 'border-rose-300' : 'border-steel-200',
           )}
         >
-          {file && (
-            <div className="flex items-center justify-between gap-2 px-3 pt-3">
-              <div className="flex items-center gap-2 rounded-lg bg-steel-100 px-2.5 py-1.5 text-xs text-steel-700">
+          {files.length > 0 && (
+            <div className="flex max-h-32 flex-wrap items-center gap-2 overflow-y-auto px-3 pt-3" aria-label="待发送附件">
+              {files.map((file, index) => <div key={`${file.name}-${index}`} className="flex min-w-0 items-center gap-2 rounded-lg bg-steel-100 px-2.5 py-1.5 text-xs text-steel-700">
                 <FileUp className="h-3.5 w-3.5 text-brand-600" />
                 <span className="font-medium truncate max-w-[200px]">{file.name}</span>
                 <span className="text-steel-400">
                   {(file.size / 1024).toFixed(1)} KB
                 </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFile(null)}
-                className="rounded p-1 text-steel-400 hover:bg-steel-100 hover:text-steel-700"
-                aria-label="移除文件"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setFiles(current => current.filter((_, position) => index !== position))}
+                  disabled={streaming || disabled}
+                  className="rounded p-1 text-steel-400 hover:bg-steel-100 hover:text-steel-700"
+                  aria-label={props.imageAttachments ? `移除 ${file.name}` : '移除文件'}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>)}
             </div>
           )}
 
@@ -129,15 +160,17 @@ export function ChatInput({
                 'inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-steel-500',
                 'hover:bg-steel-100 hover:text-steel-700 transition-colors',
               )}
-              title="上传 CSV / Excel / Parquet"
+              title={props.imageAttachments ? '添加图片' : '上传 CSV / Excel / Parquet'}
             >
               <Paperclip className="h-4 w-4" />
               <input
                 type="file"
-                accept={ALLOWED_EXTS.join(',')}
+                accept={(props.imageAttachments ? IMAGE_EXTS : ALLOWED_EXTS).join(',')}
+                multiple={props.imageAttachments}
+                aria-label={props.imageAttachments ? '添加图片' : '上传文件'}
                 onChange={handleFileChange}
                 className="hidden"
-                disabled={streaming}
+                disabled={streaming || disabled}
               />
             </label>}
 
@@ -146,9 +179,10 @@ export function ChatInput({
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleKeyDown}
+              onPaste={props.imageAttachments ? handlePaste : undefined}
               rows={1}
               placeholder={streaming ? '智能体正在思考…' : (placeholder ?? '描述你的分析需求，回车发送，Shift+Enter 换行')}
-              disabled={streaming}
+              disabled={streaming || disabled}
               className={cn(
                 'flex-1 resize-none bg-transparent text-sm text-steel-900 placeholder:text-steel-400',
                 'max-h-[200px] focus:outline-none disabled:opacity-60',
@@ -161,7 +195,8 @@ export function ChatInput({
                 variant="danger"
                 size="icon"
                 onClick={onStop}
-                title="停止生成"
+                title={stopTitle}
+                aria-label={stopTitle}
                 className="h-9 w-9"
               >
                 <Square className="h-4 w-4" fill="currentColor" />
@@ -170,7 +205,7 @@ export function ChatInput({
               <Button
                 type="submit"
                 size="icon"
-                disabled={!text.trim() && !file}
+                disabled={disabled || (!text.trim() && files.length === 0)}
                 title="发送"
                 className="h-9 w-9"
               >

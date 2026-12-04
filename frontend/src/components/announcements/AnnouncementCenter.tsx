@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Bell, CheckCheck, ChevronDown, Megaphone, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import { ANNOUNCEMENT_CATEGORIES, announcementDate, parseAnnouncements, recentAnnouncements, type Announcement } from './feed';
+import { ANNOUNCEMENT_CATEGORIES, ANNOUNCEMENT_TARGET_LABELS, announcementDate, parseAnnouncements, recentAnnouncements, type Announcement } from './feed';
 import './AnnouncementCenter.css';
 
 function readIds(key: string): string[] {
@@ -144,7 +144,7 @@ function AnnouncementDrawer({ items, read, busy, error, initialId, onRead, onRef
             <div className="announcement-card-meta"><span data-category={item.category}>{ANNOUNCEMENT_CATEGORIES[item.category]}</span><time dateTime={item.publishedAt}>{announcementDate(item.publishedAt)}</time>{!isRead && <span className="announcement-dot" aria-label="未读"/>}</div>
             <button type="button" className="announcement-card-toggle" aria-expanded={isExpanded} aria-controls={`announcement-${item.id}`} onClick={() => { setExpanded(isExpanded ? null : item.id); onRead([item.id]); }}><h3>{item.title}</h3><ChevronDown size={16} className={isExpanded ? 'rotate-180' : ''}/></button>
             <p className="announcement-summary">{item.summary}</p>
-            {isExpanded && <div id={`announcement-${item.id}`} className="announcement-details"><ul>{item.details.map((line, index) => <li key={index}>{line}</li>)}</ul>{item.target && <Link to={item.target} onClick={close}>前往{item.target === '/agents' ? '智能体目录' : item.target === '/datasets' ? '我的数据' : item.target === '/models' ? '我的模型' : '对话工作台'}<ArrowRight size={14}/></Link>}</div>}
+            {isExpanded && <div id={`announcement-${item.id}`} className="announcement-details"><ul>{item.details.map((line, index) => <li key={index}>{line}</li>)}</ul>{item.target && <Link to={item.target} onClick={close}>前往{ANNOUNCEMENT_TARGET_LABELS[item.target]}<ArrowRight size={14}/></Link>}</div>}
           </article>;
         })}
       </div>

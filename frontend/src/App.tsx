@@ -6,6 +6,7 @@ import { MyDataView } from '@/components/views/MyDataView';
 import { MyModelsView } from '@/components/views/MyModelsView';
 import { MyAgentsView } from '@/components/views/MyAgentsView';
 import { BiConversationRoute } from '@/features/agent-apps/production-bi-analysis/BiConversationRoute';
+import { WorkspacePage } from '@/features/workspace/WorkspacePage';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { SessionProvider } from '@/context/SessionContext';
 import { Spinner } from '@/components/ui/Spinner';
@@ -37,6 +38,7 @@ export default function App() {
  *   /datasets/offline  — uploaded files
  *   /models            — my models
  *   /agents            — my agents
+ *   /workspace/:spaceId? — personal workspace with sandbox execution
  */
 function Root() {
   const { user, initializing } = useAuth();
@@ -76,6 +78,7 @@ function Root() {
           <Route path="models" element={<ModelsRoute />} />
           <Route path="agents" element={<AgentsRoute />} />
           <Route path="agents/bi/:agentId/:biSessionId?" element={<BiConversationRoute />} />
+          <Route path="workspace/:spaceId?" element={<WorkspacePage />} />
         </Route>
         <Route path="*" element={<Navigate to="/chat" replace />} />
       </Routes>

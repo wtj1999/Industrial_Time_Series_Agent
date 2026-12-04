@@ -5,6 +5,7 @@ import math
 import logging
 from collections import Counter, defaultdict
 from statistics import median
+from .visualization import interval_bubbles, parameter_record_stats
 
 
 CONTROLS = ("tenant_id", "technics_line_name", "device_name", "shift", "shift_date", "produce_order_code")
@@ -50,25 +51,31 @@ def edges_for(values, maximum=16):
     return sorted(set(edges))
 
 
+def portrait_key(product, dimension):
+    device, shift = context_value(product, 'device_name'), context_value(product, 'shift')
+    identity = (context_value(product, 'tenant_id'), context_value(product, 'technics_line_name'))
+    return () if dimension == 'overall' else (identity + (device,) if dimension == 'device'
+           else (shift,) if dimension == 'shift' else identity + (device, shift))
+
+
+def portrait_label(key, dimension, multiple_lines):
+    return '总体' if not key else key[0] if dimension == 'shift' else ' · '.join(key if multiple_lines else key[2:])
+
+
 def target_portrait(products, target, stats):
     products = [p for p in products if p['_group'] in {'NG','OK'}]
     column = target["column"]
-    valid = [p for p in products if p["_group"] in {"NG", "OK"}]
-    edges = edges_for([v for p in valid if (v := finite(p.get(column))) is not None])
+    # Shared edges make every device/shift directly comparable in one plot.
+    edges = edges_for([v for p in products if (v := finite(p.get(column))) is not None])
     dimensions = {}
     for dimension in ("overall", "device", "shift", "device_shift"):
         buckets = defaultdict(list)
         for p in products:
-            device, shift = context_value(p, "device_name"), context_value(p, "shift")
-            identity = (context_value(p, "tenant_id"), context_value(p, "technics_line_name"))
-            key = () if dimension == "overall" else (identity + (device,) if dimension == "device"
-                  else (shift,) if dimension == "shift" else identity + (device, shift))
-            buckets[key].append(p)
+            buckets[portrait_key(p, dimension)].append(p)
         rows = []
         multiple_lines = len({(p.get("tenant_id"), p.get("technics_line_name")) for p in products}) > 1
         for key, items in sorted(buckets.items()):
-            label = ("总体" if not key else key[0] if dimension == "shift" else
-                     " · ".join(key if multiple_lines else key[2:]))
+            label = portrait_label(key, dimension, multiple_lines)
             groups = {}
             histogram = [{"lower": edges[i], "upper": edges[i+1], "NG": 0, "OK": 0,
                           "upper_inclusive": i == len(edges)-2} for i in range(max(0, len(edges)-1))]
@@ -99,9 +106,58 @@ def target_portrait(products, target, stats):
         else:
             findings.append(f"{label}维度尚无两个各含20个NG/OK产品的可比组，暂不判断组间差异。")
     return {"dimensions": dimensions, "findings":findings, "unit": "distinct_target_product",
+            "histogram_scope": "all_target_products",
             "rate_denominator": "current_NG_plus_confirmed_OK",
             "rate_note": "NG占比以本次当前缺陷NG与确认OK为分母，其他缺陷或未知质量不计入，不等同于全产线不良率。",
             "shift_note": "班次读取目标记录shift，不根据end_time的小时推断；未知班次单列。"}
+
+
+def feature_portrait(products, observations, product_metrics, stats, overall_bubble):
+    """Group upstream associations using the TARGET product's production context."""
+    products = [p for p in products if p['_group'] in {'NG', 'OK'}]
+    by_product = {p['_key']: p for p in products}
+    edges = ([overall_bubble['bins'][0]['lower']] + [b['upper'] for b in overall_bubble['bins']]
+             if overall_bubble['bins'] else [])
+    multiple_lines = len({(p.get('tenant_id'), p.get('technics_line_name')) for p in products}) > 1
+    dimensions = {}
+    for dimension in ('overall', 'device', 'shift', 'device_shift'):
+        buckets, samples = defaultdict(list), defaultdict(list)
+        for p in products:
+            buckets[portrait_key(p, dimension)].append(p)
+        for observation in observations:
+            product = by_product.get(observation[1])
+            if product is not None:
+                samples[portrait_key(product, dimension)].append(observation)
+        rows = []
+        for key, items in sorted(buckets.items()):
+            observations_in_group = samples[key]
+            record_stats = parameter_record_stats(observations_in_group)
+            groups = {}
+            for group in ('NG', 'OK'):
+                members = [p for p in items if p['_group'] == group]
+                values = [o[0] for o in observations_in_group if o[2] == group]
+                metrics = [product_metrics[p['_key']] for p in members]
+                expected = sum(m['expected'] for m in metrics)
+                valid = sum(m['valid'] > 0 for m in metrics)
+                groups[group] = {**stats(values, expected), **record_stats[group],
+                    'target_products': len(members), 'valid_products': valid, 'missing_products': len(members)-valid,
+                    'matched_products': sum(m['matched'] for m in metrics), 'expected_samples': expected,
+                    'complete_products': sum(m['expected'] > 0 and m['valid'] == m['expected'] for m in metrics),
+                    'partial_products': sum(0 < m['valid'] < m['expected'] for m in metrics),
+                    'trace_missing_products': sum(m['expected'] == 0 for m in metrics),
+                    'multi_code_products': sum(m['expected'] > 1 for m in metrics),
+                    **{strategy: sum(m['strategy'] == strategy for m in metrics) for strategy in
+                       ('direct_products', 'input_code_products', 'ads_products', 'ambiguous_products')}}
+            ng, ok = (sum(p['_group'] == g for p in items) for g in ('NG', 'OK'))
+            bubble = overall_bubble if dimension == 'overall' else interval_bubbles(observations_in_group, edges=edges)
+            rows.append({'key': list(key), 'label': portrait_label(key, dimension, multiple_lines),
+                'NG': ng, 'OK': ok, 'excluded': 0, 'ng_share': ng/(ng+ok) if ng+ok else None,
+                'groups': groups, 'bubble': bubble,
+                'histogram': [{k: b[k] for k in ('lower', 'upper', 'upper_inclusive', 'NG', 'OK')} for b in bubble['bins']]})
+        dimensions[dimension] = rows
+    return {'dimensions': dimensions, 'findings': [], 'unit': 'target_material_association',
+            'grouping_basis': 'target_process', 'histogram_scope': 'all_feature_observations',
+            'rate_denominator': 'current_NG_plus_confirmed_OK', 'rate_note': '', 'shift_note': ''}
 
 
 def collapse_observations(field, observations):
@@ -249,7 +305,8 @@ def evidence_report(factors, model):
     return {"conclusion": "当前输出为根因候选与验证证据，现场验证完成前不确认根因。", "factors": entries}
 
 
-def analyze_root_causes(products, inputs, boxes, progress=None, *, target_column=None, model_inputs=None, model_preprocessor=None):
+def analyze_root_causes(products, inputs, boxes, progress=None, *, target_column=None, portrait=None,
+                        model_inputs=None, model_preprocessor=None):
     if progress:
         progress.emit("screening", "正在筛选上游候选因素并比较设备、班次等可比条件")
     factors = [screen_factor(data, products, box, target_column) for data,box in zip(inputs, boxes)]
@@ -279,7 +336,7 @@ def analyze_root_causes(products, inputs, boxes, progress=None, *, target_column
         factor["model_contribution"] = contributions.get(factor["field_id"])
     if progress:
         progress.emit("report", "正在生成候选根因证据与现场验证建议")
-    return {"version": 1, "label": "current_defect_NG_vs_confirmed_OK", "factors": factors, "model": model,
+    result = {"version": 1, "label": "current_defect_NG_vs_confirmed_OK", "factors": factors, "model": model,
             "report": evidence_report(factors, model),
             "methods": ["筛选和模型均以目标产品为单位；多个上游码以中位数与极差构造模型特征，原图仍使用全部关联值。",
                         "分布效应为KS距离；独立编码未复用时另给Mann–Whitney检验及BH校正，共享物料不输出伪独立p值。",
@@ -287,3 +344,7 @@ def analyze_root_causes(products, inputs, boxes, progress=None, *, target_column
                         "模型按目标产品一行构建；不同产品共享上游码时分别保留，不剔除重叠物料。只使用上游特征及生产上下文，不将目标数值、NG判定或产品条码作为输入。",
                         "按目标结束时间以7:3划分训练集和验证集，同一时点不拆分。训练集按中位数/极差分布效应选最多12个字段；固定训练1000轮，验证集仅计算ROC-AUC、AP和SHAP，不参与训练或轮数选择。",
                         "统计阈值用于证据筛选，不构成因果成立条件；无变化、样本不足或无可比条件时明确保留不足状态。"]}
+    if portrait is not None:
+        from .context_attribution import build_context_attribution
+        result["context_attribution"] = build_context_attribution(products, portrait, factors, inputs, progress)
+    return result

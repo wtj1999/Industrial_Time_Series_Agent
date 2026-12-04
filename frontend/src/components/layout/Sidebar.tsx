@@ -2,7 +2,9 @@ import {
   ArrowRight,
   Bot,
   Boxes,
+  ChevronDown,
   Database,
+  FolderOpen,
   GitBranch,
   LineChart,
   MessageSquare,
@@ -12,7 +14,9 @@ import {
   Sparkles,
   Trash2,
   TrendingUp,
+  X,
 } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSession } from '@/context/SessionContext';
 import { PlatformBrand } from './PlatformBrand';
@@ -24,6 +28,8 @@ import { cn } from '@/utils/cn';
 import { formatRelative } from '@/utils/format';
 import type { SessionSummary } from '@/types';
 import { biConversationUrl } from '@/services/biSessions';
+import { workspaceUrl } from '@/features/workspace/api';
+import type { WorkspaceHistory } from '@/features/workspace/useWorkspaceHistory';
 
 interface ExamplePrompt {
   icon: typeof TrendingUp;
@@ -56,7 +62,7 @@ const EXAMPLES: ExamplePrompt[] = [
 
 /** Top-level view the main panel is currently rendering. Derived from the
  *  URL so the sidebar highlight always matches react-router. */
-type AppView = 'chat' | 'datasets' | 'models' | 'agents';
+type AppView = 'chat' | 'datasets' | 'models' | 'agents' | 'workspace';
 
 interface NavEntry {
   view: AppView;
@@ -88,12 +94,23 @@ const NAV_ENTRIES: NavEntry[] = [
     label: '我的智能体',
     hint: '创建和管理专属智能体',
   },
+  {
+    view: 'workspace',
+    path: '/workspace',
+    icon: FolderOpen,
+    label: '我的空间',
+    hint: '执行任务与管理产物',
+  },
 ];
 
 export function Sidebar({
+  workspaceHistory,
+  onClose,
   onPickExample,
   onOpenProfile,
 }: {
+  workspaceHistory: WorkspaceHistory;
+  onClose?: () => void;
   onPickExample: (prompt: string) => void;
   onOpenProfile: () => void;
 }) {
@@ -108,13 +125,7 @@ export function Sidebar({
   } = useSession();
   // Derive which top-level view is active from the URL. Falling back to
   // 'chat' keeps the highlight sensible for any /chat[/:id] path.
-  const currentView: AppView = pathname.startsWith('/datasets')
-    ? 'datasets'
-    : pathname.startsWith('/models')
-      ? 'models'
-      : pathname.startsWith('/agents')
-        ? 'agents'
-      : 'chat';
+  const currentView = NAV_ENTRIES.find(({ path }) => pathname === path || pathname.startsWith(`${path}/`))?.view ?? 'chat';
 
   // Open a past thread by navigating to /chat/:sessionId — ChatRoute's
   // useEffect picks up the change and calls loadSession. We no longer
@@ -140,8 +151,13 @@ export function Sidebar({
   };
 
   return (
-    <aside className="app-sidebar catalog-theme-production hidden lg:flex" aria-label="侧边栏">
-      <div className="sidebar-brand"><PlatformBrand /></div>
+    <aside className="app-sidebar catalog-theme-production flex" aria-label="侧边栏">
+      <div className="sidebar-brand">
+        <PlatformBrand />
+        {onClose && <button type="button" className="sidebar-icon-button sidebar-drawer-close" onClick={onClose} aria-label="关闭侧边栏" title="关闭侧边栏" autoFocus>
+          <X size={16} aria-hidden="true" />
+        </button>}
+      </div>
       <div className="sidebar-top">
         <button type="button" className="sidebar-new-chat" disabled={streaming}
           onClick={() => {
@@ -165,7 +181,7 @@ export function Sidebar({
               return <button key={entry.view} type="button" onClick={() => navigate(entry.path)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`sidebar-card sidebar-nav-card ${theme}`}>
-                <AssetArtwork motif={entry.view === 'datasets' ? 'online' : entry.view === 'models' ? 'anomaly_detection' : 'data_analysis'} />
+                <AssetArtwork motif={entry.view === 'datasets' ? 'online' : entry.view === 'models' ? 'anomaly_detection' : entry.view === 'workspace' ? 'offline' : 'data_analysis'} />
                 <span className="sidebar-icon"><entry.icon size={18} strokeWidth={1.5}/></span>
                 <span className="sidebar-nav-copy"><span className="sidebar-nav-title">{entry.label}</span><span className="sidebar-hint">{entry.hint}</span></span>
                 <span className="sidebar-arrow"><ArrowRight size={14} strokeWidth={1.5}/></span>
@@ -174,29 +190,31 @@ export function Sidebar({
           </nav>
         </section>
 
-        <section aria-label="历史对话">
-          <div className="sidebar-section-heading">
-            <SectionTitle icon={MessageSquare} label="历史对话" inline />
-            <button type="button" onClick={() => void refreshSessions()} disabled={sessionsLoading || streaming}
-              title="刷新历史对话" aria-label="刷新历史对话" className="sidebar-icon-button">
-              <RefreshCw size={13} strokeWidth={1.5} className={sessionsLoading ? 'animate-spin' : ''}/>
-            </button>
-          </div>
-          {sessions.length === 0 ? <div className="sidebar-empty">{sessionsLoading ? '加载中…' : '还没有历史对话'}</div>
-            : <ul className="sidebar-stack">
-              {sessions.map(s => <li key={`${s.source ?? 'agent'}:${s.session_id}`} className="sidebar-card sidebar-history-card" data-active={isActive(s) ? 'true' : undefined}>
-                <button type="button" disabled={streaming} onClick={() => handleOpenSession(s)}
-                  aria-current={isActive(s) ? 'page' : undefined} className="sidebar-history-open">
-                  <span className="sidebar-history-icon"><MessageSquare size={15} strokeWidth={1.5}/></span>
-                  <span className="sidebar-history-copy"><span className="sidebar-history-title" title={s.title}>{s.title || '新对话'}</span>
-                    <span className="sidebar-hint">{s.source === 'bi' ? `${s.factory_name ?? s.app_name ?? 'BI'} · ` : ''}{formatRelative(s.updated_at)}{s.message_count > 0 && ` · ${s.message_count} 条`}</span>
-                  </span>
-                </button>
-                <button type="button" onClick={e => handleDeleteSession(e, s)} disabled={streaming}
-                  title="删除对话" aria-label={`删除对话：${s.title || '新对话'}`} className="sidebar-icon-button sidebar-delete"><Trash2 size={13} strokeWidth={1.5}/></button>
-              </li>)}
-            </ul>}
-        </section>
+        <HistorySection label="历史对话" icon={MessageSquare} items={sessions} loading={sessionsLoading}
+          onRefresh={refreshSessions} refreshDisabled={streaming}
+          renderItem={session => {
+            const title = session.title || '新对话';
+            const detail = [
+              session.source === 'bi' ? session.factory_name ?? session.app_name ?? 'BI' : '',
+              formatRelative(session.updated_at),
+              session.message_count > 0 ? `${session.message_count} 条` : '',
+            ].filter(Boolean).join(' · ');
+            return <HistoryCard key={`${session.source ?? 'agent'}:${session.session_id}`} icon={MessageSquare}
+              title={title} detail={detail} active={isActive(session)} disabled={streaming} onOpen={() => handleOpenSession(session)}>
+              <button type="button" onClick={event => handleDeleteSession(event, session)} disabled={streaming}
+                title="删除对话" aria-label={`删除对话：${title}`} className="sidebar-icon-button sidebar-delete"><Trash2 size={13} strokeWidth={1.5} /></button>
+            </HistoryCard>;
+          }}
+        />
+
+        <HistorySection label="历史工作" icon={FolderOpen} items={workspaceHistory.spaces ?? []}
+          loading={workspaceHistory.loading} error={workspaceHistory.error} onRefresh={workspaceHistory.refresh}
+          renderItem={space => {
+            const path = workspaceUrl(space.id);
+            return <HistoryCard key={space.id} icon={FolderOpen} title={space.title || '未命名空间'}
+              detail={formatRelative(space.updated_at)} active={pathname === path} onOpen={() => navigate(path)} />;
+          }}
+        />
 
         <section aria-label="示例指令">
           <SectionTitle icon={Sparkles} label="示例指令" />
@@ -213,6 +231,89 @@ export function Sidebar({
         <AccountMenu onOpenProfile={onOpenProfile} />
       </div>
     </aside>
+  );
+}
+
+const RECENT_HISTORY_COUNT = 3;
+
+function HistorySection<T>({
+  label,
+  icon: Icon,
+  items,
+  loading,
+  error,
+  onRefresh,
+  refreshDisabled,
+  renderItem,
+}: {
+  label: string;
+  icon: typeof Bot;
+  items: T[];
+  loading: boolean;
+  error?: string;
+  onRefresh: () => Promise<void>;
+  refreshDisabled?: boolean;
+  renderItem: (item: T) => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  const canExpand = items.length > RECENT_HISTORY_COUNT;
+
+  return (
+    <section aria-label={label}>
+      <div className="sidebar-section-heading">
+        {canExpand ? (
+          <button type="button" className="sidebar-section-title sidebar-history-toggle"
+            aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(value => !value)}>
+            <Icon size={13} strokeWidth={1.5} aria-hidden="true" />
+            {label}
+            <ChevronDown size={12} strokeWidth={1.5} className="sidebar-history-chevron" aria-hidden="true" />
+          </button>
+        ) : <SectionTitle icon={Icon} label={label} inline />}
+        <button type="button" onClick={() => void onRefresh()} disabled={loading || refreshDisabled}
+          title={`刷新${label}`} aria-label={`刷新${label}`} className="sidebar-icon-button">
+          <RefreshCw size={13} strokeWidth={1.5} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+        </button>
+      </div>
+      {error && <p className="sidebar-empty" role="status">{error}</p>}
+      {items.length > 0 ? (
+        <ul className="sidebar-stack" id={listId}>
+          {(expanded ? items : items.slice(0, RECENT_HISTORY_COUNT)).map(renderItem)}
+        </ul>
+      ) : !error && <div className="sidebar-empty">{loading ? '加载中…' : `还没有${label}`}</div>}
+    </section>
+  );
+}
+
+function HistoryCard({
+  icon: Icon,
+  title,
+  detail,
+  active,
+  disabled,
+  onOpen,
+  children,
+}: {
+  icon: typeof Bot;
+  title: string;
+  detail: string;
+  active: boolean;
+  disabled?: boolean;
+  onOpen: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <li className="sidebar-card sidebar-history-card" data-active={active ? 'true' : undefined}>
+      <button type="button" disabled={disabled} onClick={onOpen}
+        aria-current={active ? 'page' : undefined} className="sidebar-history-open">
+        <span className="sidebar-history-icon"><Icon size={15} strokeWidth={1.5} aria-hidden="true" /></span>
+        <span className="sidebar-history-copy">
+          <span className="sidebar-history-title" title={title}>{title}</span>
+          <span className="sidebar-hint">{detail}</span>
+        </span>
+      </button>
+      {children}
+    </li>
   );
 }
 

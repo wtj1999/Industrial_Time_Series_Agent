@@ -7,6 +7,20 @@
 - 远程地址：通过 `BI_REMOTE_QUERY_URL` 配置，默认使用项目约定地址
 - 超时配置：`BI_CONNECT_TIMEOUT_SECONDS`、`BI_REQUEST_TIMEOUT_SECONDS`
 
+## 代码目录
+
+| 路径 | 职责 |
+| --- | --- |
+| [`production_bi/`](production_bi/) | 制造、品质、成本、设备共用的查询路由、远程客户端、四领域分析和指标配置。按领域修改分析提示时查看 [`analysis.py`](production_bi/analysis.py)，指标清单见 [`table_intent_config.py`](production_bi/table_intent_config.py)。 |
+| [`control_plan/`](control_plan/) | Control Plan 的查询与多轮确认协议、工艺参数分析及[远程接口文档](control_plan/FRONTEND_API.md)。 |
+| [`qms/`](qms/) | QMS 检验标准查询、单选和多选确认、动态结果表的接口适配。 |
+| [`ng/`](ng/) | 不良品类型分析的工厂配置、筛选、数据库访问与深度分析。 |
+| [`api.py`](api.py) | FastAPI 服务入口，注册各业务路由与共享中间件。 |
+| [`analysis_runtime.py`](analysis_runtime.py) | 生产 BI 与 Control Plan 共用的模型调用、结构化响应和 SQLite 分析缓存。 |
+| `auth.py`、`config.py`、`schemas.py`、`sessions.py`、`session_store.py` | 共用的鉴权、配置、请求协议与历史会话。 |
+
+各业务通过 `bi_app.api:app` 启动，环境文件和持久化数据位于 `bi_app/.env` 与 `bi_app/.state/`。同步目录结构时，请一并更新 `api.py`、`analysis_runtime.py` 和业务目录，按仓库中的移动记录清理旧文件，保留服务器的 `.env` 与 `.state/`。当前 Compose 绑定宿主机源码，完成同步后可执行 `sudo docker compose restart bi-backend` 加载新版代码。
+
 ## 四领域查询结果分析
 
 制造、品质、成本、设备入口会在远程查询成功后生成领域分析，在查询结果表下展示总结、数据观察、分优先级的建议及验证方式。NG 智能体保留原有流程。
@@ -26,9 +40,9 @@
 
 空数据或无可分析数值时跳过模型；模型故障/超时返回 `analysis.status=unavailable`，原始查询仍然成功，表格不丢失。成功分析按用户、领域、原问题、筛选和完整返回数据指纹缓存24小时；默认最多保留512条，存储在 `bi_app/.state/bi_analysis.sqlite3`，可通过 `BI_ANALYSIS_CACHE_PATH` 修改。失败结果不缓存；缓存读写故障不影响查询或分析。
 
-同步 `bi_app/analysis.py`、`bi_app/api.py`、`bi_app/schemas.py` 和前端改动到服务器后重新加载 BI 服务与前端；无新增 Python/npm 依赖。Vite BI 代理等待时间增加为240秒，覆盖远程查询及分析；使用构建后的 Nginx 部署时也需同步 `docker/nginx.conf` 并按现有部署方式加载。已有确认卡建议重新发起查询以携带领域与原问题。
+四领域后端代码位于 `bi_app/production_bi/`，部署路径见上文。Vite BI 代理等待时间为240秒，覆盖远程查询及分析。已有确认卡建议重新发起查询以携带领域与原问题。
 
-验证：`python -m pytest bi_app/test_analysis.py bi_app/test_api.py bi_app/test_auth.py bi_app/ng/test_analysis.py bi_app/ng/test_ng.py -q`；前端执行 `npm run test:bi-analysis`、`npm run test:ng-chart` 和 `npm run build`。测试替换远程查询、数据库及模型调用，不代表生产模型已完成实际数据验收。
+后端验证命令为 `python -m pytest bi_app/production_bi bi_app/test_auth.py bi_app/ng/test_analysis.py bi_app/ng/test_ng.py -q`。前端可执行 `npm run test:bi-analysis`、`npm run test:ng-chart` 和 `npm run build`。后端测试使用模拟远程查询、数据库和模型响应。
 
 ## BI 账户校验与服务器更新
 
@@ -112,7 +126,7 @@ NG `/api/bi/ng/query`（提问与确认）和 `/api/bi/ng/options`（筛选候�
 ```sh
 python -m pip install -r bi_app/requirements.txt
 python -m uvicorn bi_app.api:app --host 0.0.0.0 --port 8010 --workers 1
-python -m pytest bi_app/test_api.py bi_app/ng/test_ng.py bi_app/ng/test_analysis.py -q
+python -m pytest bi_app/production_bi/test_api.py bi_app/ng/test_ng.py bi_app/ng/test_analysis.py -q
 # Frontend chart totals, grouping, date ordering and category identity:
 cd frontend
 npm run test:ng-chart
@@ -136,12 +150,14 @@ NG 的 SQLite checkpoint 仍独立保存在 `bi_app/.state/ng_checkpoints.sqlite
 
 首次请求示例：`{"query":"统计最近30天设备运行时间","thread_id":"factory-thread","domain":"equipment","tenant_id":"14100001"}`。确认请求示例：`{"query":"","thread_id":"factory-thread","resume":{"device_type":[]},"domain":"equipment","tenant_id":"14100001"}`。
 
-部署需同步前端目录配置、BI 页面与类型，以及 `bi_app/schemas.py`、`bi_app/analysis.py`，重新构建前端并重启 BI 服务。远端 BI 服务也需支持 `tenant_id` 并按该租户过滤数据。
+前端目录和 BI 页面负责传入租户，后端 `bi_app/production_bi/api.py` 转发 `tenant_id`，并由远端 BI 服务按该租户过滤数据。
 
 
 ## 锂电产线 Control Plan 查询
 
 入口：我的智能体 → 生产域 → 通用智能体 → 锂电产线Control Plan分析智能体，直接进入 BI 风格的对话页。
+
+本地适配与分析代码在 [`control_plan/`](control_plan/)，远程请求和响应示例见[接口文档](control_plan/FRONTEND_API.md)。
 
 - 浏览器调用 `POST /api/bi/control-plan/query`，由现有 BI 账户中间件验证登录。远程服务默认 `http://10.2.96.249:8767/api/query`，可通过环境变量 `CONTROL_PLAN_QUERY_URL` 覆盖；连接和请求超时复用 BI 配置。
 - 首次请求为 `{ "query": "滁州正极涂布参数", "session_id": "会话标识" }`。
@@ -156,7 +172,17 @@ NG 的 SQLite checkpoint 仍独立保存在 `bi_app/.state/ng_checkpoints.sqlite
 - 分析统计覆盖全部返回记录，关注标准定义、数值上下限倒置、自检标识与检验值个数。最多选取 24 条重点参数作为模型上下文；不把追溯参数缺少数值限值判为不合格，不用工艺标准推断实测超标、Cpk 或良率。返回记录少于服务报告总数时明确分析范围。
 - 模型复用 BI/不良品分析的 `BI_NG_LLM_*` 配置（当前 `DeepSeek-V4.1-Flash`），结构化输出、零自动重试、最长 45 秒。按用户、原始问题、完整结果及模型配置缓存成功分析 24 小时；空结果不调用模型，模型异常仅显示分析不可用提示并保留原始表格。
 - 前端在所有确认请求携带本地字段 `analysis_query`，保留原始问题用于最终分析；该字段不会转发到远程 Control Plan API。
-- 前端选择回归检查：`node frontend/scripts/test-control-plan-selection.mjs`。同步前端时须同时包含 `ControlPlanAnalysisApp.tsx` 和同目录下新增的 `selection.ts`。
+- 前端选择回归检查 `node frontend/scripts/test-control-plan-selection.mjs`。Control Plan 和 QMS 共用前端 `option-query/` 的对话与候选选择组件。
 - 网络异常、超时、非法 JSON 和协议不匹配均返回受控错误；浏览器不直接连接内网远程地址，也不按返回的 reply_with 构造任意请求。
 
-部署需同步 `bi_app/control_plan.py`、`bi_app/control_plan_analysis.py`、`bi_app/analysis.py`、`bi_app/api.py` 和前端全部相关文件，重启 `bi-backend` 并加载新的前端。无新增依赖。测试使用模拟远程和模型响应，不代表已对真实基地数据做验收：`python -m pytest bi_app/test_control_plan.py bi_app/test_control_plan_analysis.py bi_app/test_analysis.py bi_app/test_api.py bi_app/test_auth.py -q`。
+后端验证命令为 `python -m pytest bi_app/control_plan bi_app/production_bi bi_app/test_auth.py bi_app/test_sessions.py -q`。测试使用模拟远程和模型响应。
+
+## 锂电产线 QMS 检验标准查询
+
+进入「我的智能体 → 生产域 → 通用智能体 → 锂电产线QMS分析智能体」。页面支持查询检验项目、单位和标准上下限，显示接口返回的基地与工艺路线。
+
+- 本地接口为 `POST /api/bi/qms/query`，需要平台账户登录。默认远程地址为 `http://10.2.96.249:8768/api/query`，可在 `bi_app/.env` 通过 `QMS_QUERY_URL` 覆盖。远程服务的探活路径为 `GET /health`，远程超时沿用前面的 BI 超时配置。
+- 同一对话沿用同一个 `session_id`，每次发送 `query` 或 `confirm: { option_ids: [...] }`。检验类型单选，其他候选可多选。多选留空时以 `option_ids: []` 查询当前层全部候选。上游 ID 原样传递，同 ID 的标准名称合并显示。
+- 查询成功后按 `columns` 的顺序和名称显示列，分页在前端处理。来料检验的列跟随接口返回，空结果保留表头。业务错误显示服务的说明。查询和确认结果纳入该账户的 BI 历史。
+- 非空查询结果的表格下方展示「QMS 分析与建议」。后端结合原问题、检验类型、查询范围、全部返回行统计与代表性记录，分析标准值、上下限、公差、单位、区间、说明与判定表达式。模型复用 `BI_NG_LLM_*` 配置，成功结果缓存 24 小时，分析随查询结果保存到历史。空结果跳过模型，模型异常时仍可查看结果表格。
+- 可运行 `python -m pytest bi_app/qms -q` 检查接口、串行确认和历史恢复。

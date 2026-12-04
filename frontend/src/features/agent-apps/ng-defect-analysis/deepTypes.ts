@@ -68,6 +68,7 @@ export interface IntervalBubble {
 }
 
 export interface DeepFeatureResult {
+  profile?: TargetPortrait;
   field_id: string;
   name: string;
   process_name: string;
@@ -124,11 +125,14 @@ export interface DeepProgress {
 }
 
 export interface PortraitRow {
+  bubble?: DeepFeatureResult['bubble'];
   key: string[]; label: string; NG: number; OK: number; excluded: number; ng_share: number | null;
   groups: Record<'NG' | 'OK', BoxStats>;
   histogram: Array<{ lower: number; upper: number; upper_inclusive: boolean; NG: number; OK: number }>;
 }
 export interface TargetPortrait {
+  histogram_scope?: 'all_target_products' | 'all_feature_observations';
+  grouping_basis?: 'target_process';
   dimensions: Record<'overall' | 'device' | 'shift' | 'device_shift', PortraitRow[]>;
   unit: string; rate_denominator: string; rate_note: string; shift_note: string;
   findings: string[];
@@ -147,8 +151,29 @@ export interface RootFactor {
   worst_interval: { lower: number; upper: number; ng_share: number; baseline_share: number; products: number; lift: number } | null;
 }
 export interface ModelMetrics { roc_auc: number; average_precision: number; NG_share: number }
+export type ContextLevel = 'device' | 'shift';
+export type GroupCounts = Record<'NG' | 'OK', number>;
+export interface ContextRates { group_rate: number; reference_rate: number; gap: number }
+export interface ContextComparison {
+  group: GroupCounts; reference: GroupCounts; before: ContextRates | null; after: ContextRates | null;
+  composition: number | null; comparable_strata: number; reasons: string[];
+  batches: { total: number; consistent: number };
+}
+export interface ContextUpstreamEvidence {
+  controls: string[]; context_only: ContextComparison; joint: ContextComparison | null;
+  interpretation: 'insufficient' | 'gap_not_reproduced' | 'residual' | 'preliminary' | 'upstream' | 'partial';
+  factors: Array<{ field_id: string; basis: 'median' | 'spread'; cuts: number[]; comparison: ContextComparison;
+    intervals: Array<{ index: number; group: GroupCounts; reference: GroupCounts; contribution: number | null }> }>;
+}
+export interface ContextAttribution {
+  ranking: 'model' | 'distribution' | 'none'; field_ids: string[]; method: string;
+  alert_rules: { min_products: number; min_ng: number; min_difference: number; min_ratio: number; max_q: number };
+  stages: Array<{ level: ContextLevel; status: 'detected' | 'not_detected' | 'insufficient'; reason: string;
+    alerts: Array<{ key: string[]; reference: GroupCounts; p_value: number; q_value: number; upstream: ContextUpstreamEvidence }> }>;
+}
 export interface RootCauseResult {
   version: number; label: string; factors: RootFactor[]; methods: string[];
+  context_attribution?: ContextAttribution;
   model: { status: string; reason: string; note: string; train_products: number; test_products: number; purged_products: number;
     validation_products?: number;
     train_counts?: Partial<Record<'NG' | 'OK', number>>; validation_counts?: Partial<Record<'NG' | 'OK', number>>; test_counts?: Partial<Record<'NG' | 'OK', number>>;

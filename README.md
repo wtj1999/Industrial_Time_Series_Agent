@@ -23,7 +23,7 @@
 
 工业时序智能体是面向设备、工艺、生产与市场数据的多智能体分析平台。用户可以上传数据、复用已有资产，或进入业务智能体，用自然语言和结构化配置完成数据分析、异常检测、时序预测、根因分析与生产业务查询。
 
-平台提供两类工作方式：**通用对话工作台**负责画像、字段映射、方案选择和专业工具执行；**业务智能体工作区**按设备域、生产域、市场域组织应用，让任务配置与工厂场景直接对应。制造、品质、成本、设备 BI，以及 NG 问数和 Control Plan 查询通过独立服务接入各自的数据与确认流程。
+**通用对话工作台**负责画像、字段映射、方案选择和专业工具执行。**业务智能体工作区**按设备域、生产域、市场域组织应用，并提供制造、品质、成本、设备 BI，以及 NG 问数和 Control Plan 查询。**我的空间**面向开放式任务，通过通用智能体编写脚本、在 Docker 沙箱中执行，并保存工作区文件。 [工作空间使用与部署](workspace_app/README.md)
 
 - **从提问到执行**：识别意图、生成方案、解析参数，在需要时请求人工确认，再调用分析工具。
 - **让结果可检查**：展示结构化指标、交互图表、训练进度、字段映射与查询筛选条件。
@@ -249,6 +249,11 @@ flowchart TB
     BI --> NG[本地 NG 工作流与只读数据库查询]
     BI --> CP[远程 Control Plan 服务]
     BI --> INSIGHT[结果分析 / 确认状态 / 缓存]
+    UI -->|REST| WS[workspace_app · 独立 FastAPI 服务]
+    WS -->|验证 Bearer token| AUTH
+    WS --> DEEP[Deep Agents · 文件与执行工具]
+    DEEP --> SANDBOX[临时 Docker 沙箱]
+    WS <--> WORKFILES[(私人会话与工作区文件)]
 ```
 
 通用对话的典型过程是：**提出任务 → 方案选择 → 上传或复用数据 → 数据画像与参数映射 → 必要时澄清 → 专业 Agent 执行 → 图表与解释**。具体节点由任务状态决定，并非每轮都重复执行全部流程。
@@ -325,7 +330,7 @@ python -m uvicorn agent_app.api:app --env-file agent_app/.env --host 0.0.0.0 --p
 python -m uvicorn bi_app.api:app --env-file bi_app/.env --host 0.0.0.0 --port 8010 --reload
 ```
 
-第三个终端启动前端，Vite 的两个代理均需指向本机服务：
+在另一个终端启动前端。将主服务和 BI 的 Vite 代理指向本机服务。使用「我的空间」时，另行启动本机 Workspace 服务，Vite 默认将对应请求代理到 `127.0.0.1:8020`。 [Workspace 本机启动命令](workspace_app/README.md#本机开发)
 
 ```powershell
 # Windows PowerShell
@@ -366,10 +371,10 @@ FRONTEND_PORT=5173
 BACKEND_PORT=8000
 ```
 
-前端与主后端默认暴露 5173、8000 端口；`bi-backend` 的 8010 端口默认仅供容器网络内部使用。查看日志：
+前端与主后端默认暴露 5173、8000 端口。`bi-backend` 的 8010 端口和 `workspace-backend` 的 8020 端口供容器网络内部使用。
 
 ```bash
-docker compose logs -f backend bi-backend frontend
+docker compose logs -f backend bi-backend workspace-backend frontend
 ```
 
 Dockerfile 还提供最终 `frontend` 构建阶段，使用 Nginx 托管静态文件；当前 Compose 选择的是 `frontend-build` 阶段并运行 Vite。切换静态部署时需配合 [nginx.conf](docker/nginx.conf) 调整服务与端口，保留通用对话流式接口的禁缓冲及业务查询的超时配置。
@@ -383,11 +388,13 @@ Dockerfile 还提供最终 `frontend` 构建阶段，使用 Nginx 托管静态�
 | `MAX_FILE_SIZE_MB` | 文件接入默认上限 100 MB；部分专用接口另有固定上限 |
 | `SMTP_*` | 邮箱验证码发送，配置在主服务环境 |
 | `AUTH_DB_PATH` | 账户 SQLite 路径，默认 `agent_app/auth/auth.sqlite3` |
-| `AUTH_SERVICE_URL` | BI 用于校验 token 的主服务地址 |
+| `AUTH_SERVICE_URL` | BI 和 Workspace 用于校验 token 的主服务地址 |
 | `BI_REMOTE_QUERY_URL` | 四类 BI 的上游服务地址 |
 | `CONTROL_PLAN_QUERY_URL` | 工艺参数上游服务地址 |
 | `BI_NG_LLM_*` / 工厂数据库变量 | NG、业务结果分析和工厂连接，见业务服务配置示例 |
 | `VITE_PROXY_TARGET` / `VITE_BI_PROXY_TARGET` | 开发服务器的主服务与业务服务代理目标 |
+| `VITE_WORKSPACE_PROXY_TARGET` | Vite 对 `/api/workspace` 的代理目标 |
+| `WORKSPACE_MODEL_NAME` / `WORKSPACE_BASE_URL` / `WORKSPACE_API_KEY` | 工作空间模型的独立配置，可覆盖主 Agent 的模型配置 |
 | `VITE_API_BASE_URL` | 前端 API 基址，留空时使用同源代理 |
 
 主要持久化位置：
@@ -456,16 +463,18 @@ Industrial_Time_Series_Agent/
 │   ├── data_selection_api.py    # 跨来源任务选数和预览导出
 │   └── public_datasets_api.py   # 公共文件接口
 ├── bi_app/
-│   ├── api.py                  # 独立业务服务入口
-│   ├── analysis.py             # BI 领域分析与缓存
-│   ├── control_plan.py         # Control Plan 协议适配
-│   ├── control_plan_analysis.py # 工艺标准分析
-│   └── ng/                     # NG 解析、匹配、只读查询与断点工作流
+│   ├── api.py                  # BI 服务入口与路由注册
+│   ├── analysis_runtime.py     # 共用模型调用与分析缓存
+│   ├── production_bi/          # 制造、品质、成本、设备的查询与分析
+│   ├── control_plan/           # 工艺参数查询、确认与分析
+│   └── ng/                     # 不良品查询、断点工作流与深度分析
+├── workspace_app/              # 工作空间 API、Deep Agents、Docker 沙箱与文件持久化
 ├── frontend/
 │   ├── public/brand/           # 新版 SVG Logo
 │   ├── src/components/         # 对话、图表、资产、认证与布局
 │   ├── src/context/            # 账户与通用会话状态
 │   ├── src/features/agent-apps/ # 业务目录、配置表单、BI 与 Control Plan 页面
+│   ├── src/features/workspace/  # 我的空间、执行记录与工作区文件
 │   ├── src/services/           # API 客户端
 │   └── scripts/                # 前端业务逻辑检查
 ├── docs/images/                # 当前 README 的 13 张界面截图
@@ -494,8 +503,8 @@ npm run test:vehicle-sales
 python -m pip install pytest
 python -m pytest agent_app/auth/test_auth.py agent_app/test_session_ownership.py -q
 python -m pytest agent_app/test_data_selection.py agent_app/test_online_preview_export.py -q
-python -m pytest bi_app/test_api.py bi_app/test_auth.py bi_app/test_analysis.py -q
-python -m pytest bi_app/test_control_plan.py bi_app/test_control_plan_analysis.py bi_app/ng/test_ng.py -q
+python -m pytest bi_app/production_bi bi_app/test_auth.py bi_app/test_sessions.py -q
+python -m pytest bi_app/control_plan bi_app/ng/test_ng.py -q
 ```
 
 这些测试大量使用临时数据库、模拟远程接口及模型响应，不能替代真实 SMTP 投递、数据库连接、模型推理和生产 BI 的端到端验收。

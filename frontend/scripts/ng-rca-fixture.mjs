@@ -1,10 +1,33 @@
 // Synthetic UI fixture; these figures are not manufacturing observations.
-export function reportScenario(result, level) {
+export function addFeaturePortraits(result) {
+  for (const field of result.boxes) {
+    const dimensions = {};
+    for (const [dimension,rows] of Object.entries(result.target_profile.dimensions)) {
+      dimensions[dimension]=rows.map((row,index)=>{
+        const groups=Object.fromEntries(['NG','OK'].map(group=>[group,{...field.groups[group],count:row[group],
+          parameter_record_count:row[group],target_products:row[group],valid_products:row[group]}]));
+        const bins=(field.bubble?.bins??[]).map((bin,i)=>{
+          const NG=i===(index%2?field.bubble.bins.length-1:0)?row.NG:0;
+          const OK=i===(index%2?field.bubble.bins.length-1:0)?row.OK:0;
+          return {...bin,NG,OK,product_count:NG+OK,ng_rate:NG+OK?NG/(NG+OK):null,
+            source_record_count:NG+OK,upstream_code_count:NG+OK,association_count:NG+OK};
+        });
+        const bubble=dimension==='overall'?field.bubble:{...field.bubble,bins,covered_products:row.NG+row.OK};
+        return {...row,groups:dimension==='overall'?field.groups:groups,bubble,
+          histogram:(bubble?.bins??[]).map(({lower,upper,upper_inclusive,NG,OK})=>({lower,upper,upper_inclusive,NG,OK}))};
+      });
+    }
+    field.profile={...result.target_profile,dimensions,findings:[],grouping_basis:'target_process',histogram_scope:'all_feature_observations'};
+  }
+  return result;
+}
+
+export function reportScenario(result, level, adjustedLocation) {
   const data = structuredClone(result), template = result.target_profile.dimensions.device[0];
   const row = (label,key,NG,OK) => ({...structuredClone(template),label,key,NG,OK,ng_share:NG/(NG+OK),
     groups:{NG:{...template.groups.NG,count:NG},OK:{...template.groups.OK,count:OK}},
     histogram:template.histogram.map((bin,i)=>({...bin,NG:i?NG-Math.floor(NG/2):Math.floor(NG/2),OK:i?OK-Math.floor(OK/2):Math.floor(OK/2)}))});
-  const highDevice = level==='device', highShift = level!=='upstream';
+  const highDevice = level==='device' || level==='attribution', highShift = level!=='upstream';
   data.counts = {NG:100,OK:1900,excluded:0};
   data.target_profile.dimensions = {overall:[row('总体',[],100,1900)],
     device:[row('#4切卷一体机',['A','L','#4'],highDevice?90:50,highDevice?910:950),row('#2切卷一体机',['A','L','#2'],highDevice?10:50,highDevice?990:950)],
@@ -18,6 +41,32 @@ export function reportScenario(result, level) {
     coverage:{NG:{valid:100,total:100},OK:{valid:1900,total:1900}}}));
   data.root_cause.model.contributions=data.root_cause.factors.map((f,i)=>({field_id:f.field_id,name:f.name,mean_abs_shap:weights[i]}));
   data.root_cause.model.selected_fields=data.root_cause.factors.map(f=>f.field_id);
+  if (level === 'attribution') {
+    const fields = [...data.root_cause.model.contributions].sort((a,b)=>b.mean_abs_shap-a.mean_abs_shap).slice(0,3);
+    const compare = { group:{NG:90,OK:910}, reference:{NG:10,OK:990}, before:{group_rate:.09,reference_rate:.01,gap:.08},
+      after:{group_rate:.05,reference_rate:.05,gap:0}, composition:.08, comparable_strata:2, reasons:[], batches:{total:2,consistent:2} };
+    const adjustedComparison = (dimension) => {
+      if (!adjustedLocation) return compare;
+      const [group_rate, reference_rate] = dimension === 'device'
+        ? [adjustedLocation === 'device' ? .15 : .14999, .05]
+        : [.011890117565817808, .001133864128892484];
+      const gap = group_rate - reference_rate;
+      return { ...compare, after:{group_rate,reference_rate,gap}, composition:compare.before.gap-gap };
+    };
+    data.root_cause.context_attribution = {
+      method: 'overlap_weighted_symmetric_standardization', ranking: 'model', field_ids: fields.map(f=>f.field_id),
+      alert_rules: { min_products:30,min_ng:5,min_difference:.001,min_ratio:3,max_q:.05 },
+      stages: ['device','shift'].map(level=>({ level, status:'detected', reason:'发现1个NG占比明显偏高的分组。', alerts:[{
+        key: data.target_profile.dimensions[level][0].key, reference:compare.reference, p_value:.001, q_value:.002,
+        upstream: { controls:['tenant_id','technics_line_name','shift_date','produce_order_code'],
+          context_only:{...compare,after:compare.before,composition:0}, joint:adjustedComparison(level), interpretation:'upstream',
+          factors: fields.map(f=>({ field_id:f.field_id,basis:'median',cuts:[10],comparison:compare,intervals:[
+            {index:0,group:{NG:0,OK:100},reference:{NG:0,OK:900},contribution:0},
+            {index:1,group:{NG:90,OK:810},reference:{NG:10,OK:90},contribution:.08},
+          ] })), },
+      }] })),
+    };
+  }
   return data;
 }
 

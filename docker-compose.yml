@@ -68,6 +68,73 @@ services:
       start_period: 15s
       retries: 3
 
+  workspace-sandbox:
+    image: ${WORKSPACE_SANDBOX_IMAGE:-its-workspace-sandbox:local}
+    build:
+      context: .
+      target: workspace-sandbox
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    network_mode: none
+    read_only: true
+
+  workspace-backend:
+    build:
+      context: .
+      target: workspace-backend
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        DEBIAN_MIRROR: ${WORKSPACE_BROWSER_DEBIAN_MIRROR:-https://deb.debian.org}
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - seccomp=./docker/workspace-chromium-seccomp.json
+    env_file:
+      - path: ./agent_app/.env
+        required: false
+      - path: ./workspace_app/.env
+        required: false
+    environment:
+      AUTH_SERVICE_URL: http://backend:8000
+      WORKSPACE_DB: /var/lib/workspace/workspace.sqlite3
+      WORKSPACE_SANDBOX_IMAGE: ${WORKSPACE_SANDBOX_IMAGE:-its-workspace-sandbox:local}
+      WORKSPACE_BI_SERVICE_URL: http://bi-backend:8010
+      WORKSPACE_DEFAULT_SANDBOX_NETWORK: ${COMPOSE_PROJECT_NAME}_workspace_skills
+      WORKSPACE_SKILL_HTTP_URL: ${WORKSPACE_SKILL_HTTP_URL:-http://workspace-backend:8020/api/workspace/skill-http}
+      WORKSPACE_SKILL_HTTP_FALLBACK: ${WORKSPACE_SKILL_HTTP_URL:-http://host.docker.internal:${FRONTEND_PORT:-5173}/api/workspace/skill-http}
+    command:
+      - sh
+      - -ec
+      - |
+        export WORKSPACE_SANDBOX_NETWORK="$${WORKSPACE_SANDBOX_NETWORK:-$$WORKSPACE_DEFAULT_SANDBOX_NETWORK}"
+        if [ "$$WORKSPACE_SANDBOX_NETWORK" != "$$WORKSPACE_DEFAULT_SANDBOX_NETWORK" ]; then
+          export WORKSPACE_SKILL_HTTP_URL="$$WORKSPACE_SKILL_HTTP_FALLBACK"
+        fi
+        exec uvicorn workspace_app.api:app --host 0.0.0.0 --port 8020 --reload \
+          --reload-dir /app/workspace_app --reload-include '*.md' --reload-exclude /app/workspace_app/.data
+    volumes:
+      - ./workspace_app:/app/workspace_app:ro
+      - workspace_data:/var/lib/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - default
+      - workspace-skills
+    depends_on:
+      backend:
+        condition: service_healthy
+      workspace-sandbox:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8020/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
   frontend:
     build:
       context: .
@@ -81,6 +148,7 @@ services:
       VITE_API_BASE_URL: ""
       VITE_PROXY_TARGET: http://backend:8000
       VITE_BI_PROXY_TARGET: http://bi-backend:8010
+      VITE_WORKSPACE_PROXY_TARGET: http://workspace-backend:8020
     volumes:
       # Mount editable source while keeping Linux dependencies in Docker.
       - ./frontend:/frontend
@@ -91,8 +159,16 @@ services:
         condition: service_healthy
       bi-backend:
         condition: service_healthy
+      workspace-backend:
+        condition: service_healthy
     ports:
       - "${FRONTEND_PORT:-5173}:5173"
 
+networks:
+  workspace-skills:
+    name: ${COMPOSE_PROJECT_NAME}_workspace_skills
+    driver: bridge
+
 volumes:
   frontend_node_modules:
+  workspace_data:

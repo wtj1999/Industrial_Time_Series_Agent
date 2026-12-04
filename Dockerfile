@@ -58,6 +58,55 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["sh", "-c", "exec uvicorn bi_app.api:app --host 0.0.0.0 --port 8010 --workers ${BI_API_WORKERS:-1}"]
 
 
+FROM docker:28-cli AS workspace-docker-cli
+
+FROM python:3.12-slim AS workspace-backend
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+ENV WORKSPACE_CHROMIUM_EXECUTABLE=/usr/bin/chromium-headless-shell
+WORKDIR /app
+
+COPY --from=workspace-docker-cli /usr/local/bin/docker /usr/local/bin/docker
+ARG DEBIAN_MIRROR=https://deb.debian.org
+RUN sed -i "s|http://deb.debian.org|${DEBIAN_MIRROR%/}|g" /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends chromium-headless-shell fonts-wqy-zenhei fonts-noto-color-emoji util-linux \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY workspace_app/requirements.txt ./requirements.txt
+ARG PIP_INDEX_URL=https://pypi.org/simple
+RUN pip install --index-url "${PIP_INDEX_URL}" -r requirements.txt
+COPY workspace_app ./workspace_app
+
+EXPOSE 8020
+CMD ["uvicorn", "workspace_app.api:app", "--host", "0.0.0.0", "--port", "8020", "--workers", "1"]
+
+
+FROM python:3.12-slim AS workspace-sandbox
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+ARG PIP_INDEX_URL=https://pypi.org/simple
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --timeout 60 --index-url "${PIP_INDEX_URL}" \
+    'numpy>=1.26,<3' 'pandas>=2.2,<3' 'scipy>=1.13,<2' 'scikit-learn>=1.5,<2' \
+    'matplotlib>=3.9,<4' 'openpyxl>=3.1,<4' 'pyarrow>=17,<24'
+
+# Matplotlib discovers the Debian font under /usr/share/fonts in the offline sandbox.
+ADD --checksum=sha256:cfed2c29164ff2f133e40ed2046610b172b8618d174840936ac4ec9b6fd668e7 \
+    https://ftp.debian.org/debian/pool/main/f/fonts-wqy-zenhei/fonts-wqy-zenhei_0.9.45-8_all.deb /tmp/workspace-cjk.deb
+RUN dpkg-deb -x /tmp/workspace-cjk.deb / \
+    && rm /tmp/workspace-cjk.deb \
+    && printf 'font.family: sans-serif\nfont.sans-serif: WenQuanYi Zen Hei, DejaVu Sans\naxes.unicode_minus: False\n' > /opt/workspace-matplotlibrc
+ENV MATPLOTLIBRC=/opt/workspace-matplotlibrc
+
+COPY workspace_app/sandbox_runtime.py /opt/workspace_runtime.py
+RUN install -d -m 0700 -o 10001 -g 10001 /workspace
+USER 10001:10001
+CMD ["true"]
+
+
 FROM node:20-alpine AS frontend-build
 
 WORKDIR /frontend

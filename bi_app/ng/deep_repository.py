@@ -15,7 +15,7 @@ from .catalog import identifier
 from .errors import NgError
 from .genealogy import resolve_genealogy, stamp
 from .record_selection import order_sql, rule_description, rule_filter, selection_config
-from .root_cause import target_portrait, collapse_observations, analyze_root_causes
+from .root_cause import target_portrait, feature_portrait, collapse_observations, analyze_root_causes
 from .measurement_quality import MeasurementQuality
 from .schemas import FILTER_LABELS, NgFilters, NgParameters
 from .visualization import SHARED_MATERIAL_PROCESSES, interval_bubbles, parameter_record_stats
@@ -358,6 +358,7 @@ class NgDeepRepository:
             if progress:
                 progress.emit("statistics", f"正在统计特征 {field_index}/{len(features)}：{field['process']['name']} / {field['name']}", current=field_index, total=len(features))
             observations = []
+            product_metrics = {}
             grouped, matched = {"NG": [], "OK": []}, {"NG": 0, "OK": 0}
             strategies = {group: {"direct_products": 0, "input_code_products": 0, "ads_products": 0,
                                    "ambiguous_products": 0, "expected_samples": 0, "valid_products": 0,
@@ -393,12 +394,16 @@ class NgDeepRepository:
                 metrics["valid_products"] += int(valid > 0)
                 metrics["complete_products"] += int(bool(events) and valid == len(events))
                 metrics["partial_products"] += int(0 < valid < len(events))
+                product_metrics[product['_key']] = {'expected': len(events), 'valid': valid,
+                    'matched': any(row is not None for row in events), 'strategy': strategy}
             record_stats = parameter_record_stats(observations)
+            bubble = interval_bubbles(observations)
             evidence_inputs.append(collapse_observations(field, observations))
             boxes.append({"field_id": field["id"], "name": field["name"], "process_name": field["process"]["name"],
                           "process_code": field["process"]["code"],
                           "analysis_type": "shared_material" if field["process"]["code"] in SHARED_MATERIAL_PROCESSES else "individual",
-                          "bubble": interval_bubbles(observations),
+                          "bubble": bubble,
+                          "profile": feature_portrait(products, observations, product_metrics, box_stats, bubble),
                           "sample_unit": "target_material_association",
                           "groups": {group: {**box_stats(grouped[group], strategies[group]["expected_samples"]),
                                              "target_products": counts[group], "missing_products": counts[group] - strategies[group]["valid_products"],
@@ -414,7 +419,7 @@ class NgDeepRepository:
         if trace["enabled"] and any(box["groups"][group]["trace_missing_products"] for box in boxes for group in ("NG", "OK")):
             warnings.append("部分电芯在目标时点没有可用的追溯关系或工序映射；已计入缺失电芯数，未知上游码数量未按2个或4个补造。")
         hard_inputs = [collapse_observations(field,[row for row,ref in snapshot["hard_observations"][field["id"]]]) for field in features]
-        root_cause = analyze_root_causes(products, evidence_inputs, boxes, progress, target_column=target["column"],
+        root_cause = analyze_root_causes(products, evidence_inputs, boxes, progress, target_column=target["column"], portrait=portrait,
                                         model_inputs=hard_inputs if exclude else None,
                                         model_preprocessor=cleaner.model_preprocessor(snapshot["hard_observations"]) if exclude else None)
         result = {"status": "success", "ng_type": context["row"]["ng_type"], "ng_name": context["row"]["ng_name"],

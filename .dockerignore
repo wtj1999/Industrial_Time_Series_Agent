@@ -11,6 +11,7 @@ agent_app/*.db
 agent_app/*.db-shm
 agent_app/*.db-wal
 agent_app/artifacts
+workspace_app/.data
 uploads
 *.png
 nul

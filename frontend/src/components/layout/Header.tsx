@@ -1,5 +1,5 @@
-import { Check, Circle, MessageSquare, RefreshCw, RotateCcw } from 'lucide-react';
-import { useLocation } from 'react-router-dom';
+import { Check, Circle, FolderOpen, Menu, MessageSquare, RefreshCw, RotateCcw } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
 import { useSession } from '@/context/SessionContext';
 import { IconButton } from '@/components/ui/IconButton';
 import { shortId, stageLabel, taskLabel } from '@/utils/format';
@@ -8,19 +8,19 @@ import { AccountMenu } from '@/components/auth/AccountMenu';
 import { PlatformBrand } from './PlatformBrand';
 import './Header.css';
 
-export function Header({ onOpenProfile }: { onOpenProfile: () => void }) {
+export function Header({ onOpenProfile, onOpenSidebar }: { onOpenProfile: () => void; onOpenSidebar: () => void }) {
   const { pathname } = useLocation();
   const { sessionInfo, sessionId, items, streaming, resetTask, refreshSessionInfo } = useSession();
   const turns = items.filter(item => item.kind === 'message').length;
   const isChat = pathname === '/chat' || pathname.startsWith('/chat/');
 
   if (!isChat) {
-    return <div className="workspace-mobile-brand workspace-mobile-brand-standalone"><MobileBrandRow onOpenProfile={onOpenProfile} /></div>;
+    return <div className="workspace-mobile-brand workspace-mobile-brand-standalone"><MobileBrandRow onOpenProfile={onOpenProfile} onOpenSidebar={onOpenSidebar} /></div>;
   }
 
   return (
     <header className="workspace-header">
-      <div className="workspace-mobile-brand"><MobileBrandRow onOpenProfile={onOpenProfile} /></div>
+      <div className="workspace-mobile-brand"><MobileBrandRow onOpenProfile={onOpenProfile} onOpenSidebar={onOpenSidebar} /></div>
       <div className="workspace-header-main">
         <div className="workspace-heading">
           <MessageSquare size={15} strokeWidth={1.6} aria-hidden="true" />
@@ -52,11 +52,21 @@ export function Header({ onOpenProfile }: { onOpenProfile: () => void }) {
   );
 }
 
-function MobileBrandRow({ onOpenProfile }: { onOpenProfile: () => void }) {
+function MobileBrandRow({ onOpenProfile, onOpenSidebar }: { onOpenProfile: () => void; onOpenSidebar: () => void }) {
   return (
     <div className="workspace-mobile-brand-row">
-      <PlatformBrand />
+      <div className="flex min-w-0 items-center gap-1.5">
+        <IconButton type="button" aria-label="打开侧边栏" title="打开侧边栏" aria-haspopup="dialog"
+          aria-controls="mobile-app-sidebar" onClick={onOpenSidebar} className="shrink-0">
+          <Menu size={18} aria-hidden="true" />
+        </IconButton>
+        <PlatformBrand />
+      </div>
       <div className="workspace-actions">
+        <Link to="/workspace" aria-label="我的空间" title="我的空间"
+          className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-steel-600 hover:bg-steel-100 focus-visible:outline-brand-500">
+          <FolderOpen size={17} />
+        </Link>
         <AnnouncementCenter compact />
         <AccountMenu compact onOpenProfile={onOpenProfile} />
       </div>

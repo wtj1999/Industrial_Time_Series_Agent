@@ -1,7 +1,8 @@
 """Authenticated BI history endpoints, independent of the agent conversation API."""
 import logging
+from contextlib import suppress
 from fastapi import APIRouter, Header, Query, HTTPException
-from .session_store import get_bi_sessions
+from .session_store import BiHistoryUnavailable, get_bi_sessions
 
 router = APIRouter(prefix='/api/bi/sessions', tags=['BI历史对话'])
 logger = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ def delete_bi_session(session_id: str, x_user_id: str = Header(alias='X-User-Id'
 
 def failed_operation(store, operation, exc, prefix='查询未完成'):
     detail = exc.detail if isinstance(exc, HTTPException) and isinstance(exc.detail, str) else '服务暂时无法完成，请稍后重试'
-    store.fail(operation, f'{prefix}：{detail}')
+    with suppress(BiHistoryUnavailable):
+        store.fail(operation, f'{prefix}：{detail}')
     if isinstance(exc, HTTPException):
         exc.headers = {**(exc.headers or {}), 'X-BI-Session-ID': operation['session_id']}

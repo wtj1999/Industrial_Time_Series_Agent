@@ -70,7 +70,7 @@ sudo docker compose exec -T backend python -m agent_app.auth.diagnose --send-to 
 ## 验证
 
 ```bash
-python -m pytest agent_app/auth/test_auth.py agent_app/test_session_ownership.py bi_app/test_auth.py bi_app/test_api.py bi_app/ng/test_ng.py -q
+python -m pytest agent_app/auth/test_auth.py agent_app/test_session_ownership.py bi_app/test_auth.py bi_app/production_bi/test_api.py bi_app/ng/test_ng.py -q
 cd frontend
 npm run build
 ```

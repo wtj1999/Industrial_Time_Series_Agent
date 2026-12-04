@@ -8,7 +8,7 @@ import rehypeHighlight from 'rehype-highlight';
  * - GitHub-flavored markdown (tables, task lists, strikethrough)
  * - Syntax-highlighted code blocks via highlight.js
  */
-export const Markdown = memo(function Markdown({ content }: { content: string }) {
+export const Markdown = memo(function Markdown({ content, allowImages = true }: { content: string; allowImages?: boolean }) {
   if (!content) return null;
   return (
     <div className="md-body">
@@ -16,6 +16,7 @@ export const Markdown = memo(function Markdown({ content }: { content: string })
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]}
         components={{
+          img: ({ node: _node, alt, ...props }) => allowImages ? <img alt={alt ?? ''} {...props} /> : <span>{alt}</span>,
           a: ({ node: _node, ...props }) => (
             <a target="_blank" rel="noreferrer noopener" {...props} />
           ),

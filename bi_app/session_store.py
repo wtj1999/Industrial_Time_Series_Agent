@@ -2,12 +2,13 @@
 
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from functools import lru_cache
+from functools import lru_cache, wraps
 from pathlib import Path
 from uuid import uuid4
 
@@ -15,10 +16,12 @@ from fastapi import HTTPException
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
+logger = logging.getLogger(__name__)
 APP_NAMES = {
     'manufacturing-bi-analysis': '制造BI分析智能体', 'quality-bi-analysis': '品质BI分析智能体',
     'cost-bi-analysis': '成本BI分析智能体', 'equipment-bi-analysis': '设备BI分析智能体',
     'ng-defect-analysis': '不良品类型分析智能体', 'control-plan-analysis': 'Control Plan 工艺参数查询',
+    'qms-analysis': '锂电产线QMS分析智能体',
 }
 FACTORY_NAMES = {'jinzhai-phase-2': '金寨二期', 'jinzhai-phase-3': '金寨三期', 'wuhu-phase-1': '芜湖一期'}
 TENANT_NAMES = {'11200001': '金寨二期', '11300001': '金寨三期', '14100001': '芜湖一期'}
@@ -44,7 +47,30 @@ def scope(app_id, *, factory_id=None, tenant_id=None):
             'tenant_id': tenant_id, 'factory_name': FACTORY_NAMES.get(factory_id) or TENANT_NAMES.get(tenant_id)}
 
 
+class BiHistoryUnavailable(HTTPException):
+    def __init__(self):
+        super().__init__(503, 'BI历史对话暂时无法读取或保存，请稍后重试')
+
+
+def retry_history_transaction(operation):
+    @wraps(operation)
+    def run(*args, **kwargs):
+        for delay in (.05, .1, .2, None):
+            try:
+                return operation(*args, **kwargs)
+            except sqlite3.Error as exc:
+                code = getattr(exc, 'sqlite_errorcode', 0) or 0
+                if delay is None or code & 0xff != sqlite3.SQLITE_CANTOPEN:
+                    logger.warning('BI history %s failed (%s)', operation.__name__, getattr(exc, 'sqlite_errorname', type(exc).__name__))
+                    raise BiHistoryUnavailable() from exc
+                # The journal can fail to open during a statement or commit as well as on connect.
+                # Retry after the previous transaction has rolled back and closed its connection.
+                time.sleep(delay)
+    return run
+
+
 class BiSessionStore:
+    @retry_history_transaction
     def __init__(self, path):
         self.path = Path(path).resolve()
         if self.path.is_relative_to(ROOT.parent / 'agent_app'):
@@ -69,11 +95,11 @@ class BiSessionStore:
             ''')
 
     @contextmanager
-    def connect(self):
-        db = sqlite3.connect(str(self.path), timeout=30)
-        db.row_factory = sqlite3.Row
-        db.execute('PRAGMA foreign_keys=ON')
+    def connect(self, *, timeout=30):
+        db = sqlite3.connect(str(self.path), timeout=timeout)
         try:
+            db.row_factory = sqlite3.Row
+            db.execute('PRAGMA foreign_keys=ON')
             with db:
                 yield db
         finally:
@@ -101,6 +127,7 @@ class BiSessionStore:
     def _replace(db, entry_id, body, artifact=None):
         db.execute('UPDATE bi_messages SET body=?,artifact=? WHERE id=?', (encode({**body, 'id': entry_id}), artifact, entry_id))
 
+    @retry_history_transaction
     def begin(self, user, thread, metadata, *, query='', kind='query', confirmation=None, selection=None):
         fingerprint = encode({key: metadata.get(key) for key in ('app_id', 'factory_id', 'tenant_id')})
         with self.connect() as db:
@@ -156,7 +183,8 @@ class BiSessionStore:
             self._replace(db, entry['id'], body, entry['artifact'])
             break
 
-    def finish(self, operation, result, *, control_plan=False):
+    @retry_history_transaction
+    def finish(self, operation, result, *, option_query=False):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             if not db.execute('SELECT 1 FROM bi_sessions WHERE id=?', (operation['session_id'],)).fetchone():
@@ -169,22 +197,25 @@ class BiSessionStore:
             elif kind == 'deep_recommend':
                 self._replace(db, operation['entry_id'], {'kind': 'deep_confirm', 'plan': result, 'submitted': False}, result['plan_id'])
             elif result.get('status') == 'need_confirm':
-                body = ({'kind': 'confirm', 'response': result, 'submitted': False, 'expired': False} if control_plan else
+                body = ({'kind': 'confirm', 'response': result, 'submitted': False, 'expired': False} if option_query else
                         {'kind': 'confirm', 'confirm': result['confirm'], 'threadId': operation['thread_id'],
                          'submitted': False, 'analysisQuery': operation['analysis_query']})
                 self._replace(db, operation['entry_id'], body, result.get('confirm', {}).get('confirmation_id'))
             else:
-                self._replace(db, operation['entry_id'], {'kind': 'result', 'response' if control_plan else 'result': result})
+                self._replace(db, operation['entry_id'], {'kind': 'result', 'response' if option_query else 'result': result})
             db.execute('UPDATE bi_sessions SET updated_at=? WHERE id=?', (now(), operation['session_id']))
 
+    @retry_history_transaction
     def update_progress(self, operation, progress):
-        with self.connect() as db:
+        with self.connect(timeout=1) as db:
             db.execute('BEGIN IMMEDIATE')
             entry = db.execute('SELECT body FROM bi_messages WHERE id=?', (operation['entry_id'],)).fetchone()
             if entry is None:
                 return
             body = json.loads(entry['body'])
             if body['kind'] != 'deep_progress' or body['progress']['stage'] in {'completed', 'failed', 'cancelled'}:
+                return
+            if progress['sequence'] <= body['progress']['sequence']:
                 return
             body['progress'] = progress
             body['history'] = [*body['history'], progress][-160:]
@@ -200,6 +231,7 @@ class BiSessionStore:
         body.update(progress=progress, history=[*body.get('history', []), progress][-160:])
         self._replace(db, operation['entry_id'], body)
 
+    @retry_history_transaction
     def fail(self, operation, text, *, cancelled=False):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -215,12 +247,14 @@ class BiSessionStore:
                 'created_at': row['created_at'], 'updated_at': row['updated_at'],
                 'message_count': row['message_count'], 'source': 'bi', **json.loads(row['metadata'])}
 
+    @retry_history_transaction
     def list(self, user, limit=100):
         with self.connect() as db:
             rows = db.execute('''SELECT s.*, (SELECT COUNT(*) FROM bi_messages m WHERE m.session_id=s.id) AS message_count
                                  FROM bi_sessions s WHERE owner=? ORDER BY updated_at DESC,id LIMIT ?''', (self.owner(user), limit)).fetchall()
             return [{**self._summary(row), 'user_id': user} for row in rows]
 
+    @retry_history_transaction
     def get(self, user, session_id):
         try:
             confirmation_ttl = max(1, int(os.getenv('BI_NG_CONFIRMATION_TTL_SECONDS', '86400')))
@@ -241,6 +275,7 @@ class BiSessionStore:
                 turns.append(body)
             return {**summary, 'user_id': user, 'turns': turns, 'version': 1}
 
+    @retry_history_transaction
     def delete(self, user, session_id):
         with self.connect() as db:
             record = self._authorize(db, user, session_id)

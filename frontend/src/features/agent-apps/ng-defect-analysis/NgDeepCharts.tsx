@@ -31,7 +31,7 @@ export function usePlotWidth() {
   return { ref, width };
 }
 
-function rangeLabel(bin: IntervalBubble): string {
+export function rangeLabel(bin: IntervalBubble): string {
   let low = fmt(bin.lower), high = fmt(bin.upper);
   if (low === high && bin.lower !== bin.upper) {
     low = String(bin.lower); high = String(bin.upper);

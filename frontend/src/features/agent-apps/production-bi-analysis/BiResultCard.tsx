@@ -7,13 +7,28 @@ import { NgAnalysisCard } from '../ng-defect-analysis/NgAnalysisCard';
 
 const PAGE_SIZE = 20;
 
-export function BiResultCard({ result, columnLabels, pageSize = PAGE_SIZE, message, nullDisplay = '—', onDeepAnalyze, deepDisabled }: { result: BiSuccessResponse; columnLabels?: Record<string, string>; pageSize?: number; message?: string; nullDisplay?: string; onDeepAnalyze?: (rowIndex: number) => void; deepDisabled?: boolean }) {
+export function BiResultCard({
+  result, columnLabels, columnsOnly, pageSize = PAGE_SIZE, message, queryScope, nullDisplay = '—', onDeepAnalyze, deepDisabled,
+}: {
+  result: BiSuccessResponse;
+  columnLabels?: Record<string, string>;
+  columnsOnly?: boolean;
+  pageSize?: number;
+  message?: string;
+  queryScope?: string[];
+  nullDisplay?: string;
+  onDeepAnalyze?: (rowIndex: number) => void;
+  deepDisabled?: boolean;
+}) {
   const [page, setPage] = useState(0);
   const rows = result.data ?? [];
   const effectivePageSize = Math.max(1, Math.min(100, Math.floor(pageSize) || PAGE_SIZE));
   const columns = useMemo(
-    () => Array.from(new Set([...Object.keys(columnLabels ?? {}), ...rows.flatMap((row) => Object.keys(row))])),
-    [rows, columnLabels],
+    () => {
+      const labeled = Object.keys(columnLabels ?? {});
+      return columnsOnly ? labeled : [...new Set([...labeled, ...rows.flatMap(row => Object.keys(row))])];
+    },
+    [rows, columnLabels, columnsOnly],
   );
   const pageCount = Math.max(1, Math.ceil(rows.length / effectivePageSize));
   const visibleRows = rows.slice(page * effectivePageSize, (page + 1) * effectivePageSize);
@@ -39,6 +54,16 @@ export function BiResultCard({ result, columnLabels, pageSize = PAGE_SIZE, messa
 
       <div className="space-y-4 p-4 sm:p-5">
         {message && <p className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs leading-5 text-steel-700">{message}</p>}
+        {queryScope && queryScope.length > 0 && (
+          <div>
+            <h4 className="mb-2 text-xs font-medium text-steel-600">查询范围</h4>
+            <ul className="flex flex-wrap gap-2">
+              {queryScope.map((scope, index) => (
+                <li key={index} className="max-w-full break-words rounded-md bg-emerald-50 px-2 py-1 text-xs text-emerald-800">{scope}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {result.rewritten_query && (
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-wider text-steel-400">识别后的查询</p>

@@ -12,12 +12,12 @@ import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { ChatView } from '@/components/chat/ChatView';
-import type { ChatOutletContext } from '@/components/layout/AppLayout';
+import type { AppOutletContext } from '@/components/layout/AppLayout';
 import { useSession } from '@/context/SessionContext';
 
 export function ChatRoute() {
   const { pendingExample, onConsumeInjected, sendQuery, streaming, stop } =
-    useOutletContext<ChatOutletContext>();
+    useOutletContext<AppOutletContext>();
   const location = useLocation();
   const navigate = useNavigate();
   const { sessionId: urlSessionId } = useParams<{ sessionId?: string }>();

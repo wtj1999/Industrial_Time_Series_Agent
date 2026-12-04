@@ -1,5 +1,6 @@
 import { ControlPlanAnalysisApp } from '@/features/agent-apps/control-plan-analysis/ControlPlanAnalysisApp';
 import { CONTROL_PLAN_AGENT } from '@/features/agent-apps/control-plan-analysis/config';
+import { QMS_AGENT } from '@/features/agent-apps/qms-analysis/config';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { biConversationUrl } from '@/services/biSessions';
@@ -39,7 +40,7 @@ import { ProductionCatalog, DomainCatalog } from '@/features/agent-apps/producti
 import type { ProductionGroupId } from '@/features/agent-apps/production-catalog/config';
 import { DOMAIN_META, CATALOG_AGENTS, getDomainGroups, type AgentDomain } from '@/features/agent-apps/production-catalog/domainConfig';
 
-const PRODUCTION_QUERY_AGENTS: readonly ProductionBiAgent[] = [...PRODUCTION_BI_AGENTS, NG_DEFECT_AGENT, CONTROL_PLAN_AGENT];
+const PRODUCTION_QUERY_AGENTS: readonly ProductionBiAgent[] = [...PRODUCTION_BI_AGENTS, NG_DEFECT_AGENT, CONTROL_PLAN_AGENT, QMS_AGENT];
 
 export function MyAgentsView({ onBack }: { onBack: () => void }) {
   const navigate = useNavigate();

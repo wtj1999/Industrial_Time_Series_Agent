@@ -1,4 +1,11 @@
 export const ANNOUNCEMENT_CATEGORIES = { agent: '智能体上新', feature: '功能升级', notice: '平台通知' } as const;
+export const ANNOUNCEMENT_TARGET_LABELS = {
+  '/agents': '智能体目录',
+  '/datasets': '我的数据',
+  '/models': '我的模型',
+  '/chat': '对话工作台',
+  '/workspace': '我的空间',
+} as const;
 export interface Announcement {
   id: string;
   title: string;
@@ -7,7 +14,7 @@ export interface Announcement {
   summary: string;
   details: string[];
   published?: boolean;
-  target?: '/agents' | '/datasets' | '/models' | '/chat';
+  target?: keyof typeof ANNOUNCEMENT_TARGET_LABELS;
 }
 
 /** Shared by the UI and the maintenance checker; reject malformed feeds atomically. */
@@ -25,7 +32,7 @@ export function parseAnnouncements(raw: unknown, now = Date.now()): Announcement
       || typeof item.publishedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/.test(item.publishedAt) || !Number.isFinite(Date.parse(item.publishedAt))
       || !Array.isArray(item.details) || item.details.length > 12 || item.details.some(line => !text(line, 1000))
       || (item.published !== undefined && typeof item.published !== 'boolean')
-      || (item.target !== undefined && !['/agents', '/datasets', '/models', '/chat'].includes(item.target))) throw new Error('公告字段无效或 ID 重复');
+      || (item.target !== undefined && (typeof item.target !== 'string' || !Object.prototype.hasOwnProperty.call(ANNOUNCEMENT_TARGET_LABELS, item.target)))) throw new Error('公告字段无效或 ID 重复');
     ids.add(item.id);
     return item;
   });
