@@ -1,0 +1,13 @@
+{
+  "divisions": {
+    "general": {
+      "label": "通用"
+    },
+    "quality": {
+      "label": "生产质量"
+    },
+    "production-bi": {
+      "label": "生产 BI"
+    }
+  }
+}

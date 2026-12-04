@@ -1,0 +1,16 @@
+{
+  "query": {
+    "base_url": "http://127.0.0.1:8010",
+    "base_url_env": "WORKSPACE_BI_SERVICE_URL",
+    "path": "/api/bi/ng/query",
+    "forward_user": true,
+    "timeout_seconds": 54
+  },
+  "options": {
+    "base_url": "http://127.0.0.1:8010",
+    "base_url_env": "WORKSPACE_BI_SERVICE_URL",
+    "path": "/api/bi/ng/options",
+    "forward_user": true,
+    "timeout_seconds": 54
+  }
+}
