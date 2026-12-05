@@ -19,6 +19,15 @@ MAX_SKILL_UPLOAD_BYTES = MAX_ENCODED_BYTES + MAX_FILES * 1024
 PACKAGE_TOO_LARGE = '技能包大小不能超过 8 MB'
 
 
+def skill_file_text(data: bytes) -> str | None:
+    if b'\0' in data:
+        return None
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError:
+        return None
+
+
 def _validate_paths(files: dict):
     names = set()
     for path in files:

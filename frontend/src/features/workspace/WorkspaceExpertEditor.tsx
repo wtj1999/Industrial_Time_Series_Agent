@@ -6,10 +6,9 @@ import { WorkspaceResourceDrawer } from './WorkspaceResourceDrawer';
 
 const inputClass = 'w-full rounded-lg border border-steel-200 bg-white px-2.5 py-2 text-sm font-normal focus:border-brand-500 focus:outline-none disabled:bg-steel-50';
 
-export function WorkspaceExpertEditor({ expert, profile = false, profiles = [], busy, error, onSave, onClose, onRemove }: {
+export function WorkspaceExpertEditor({ expert, profile = false, busy, error, onSave, onClose, onRemove }: {
   expert?: WorkspaceExpert | WorkspaceExpertProfile;
   profile?: boolean;
-  profiles?: Pick<WorkspaceExpertProfile, 'id' | 'title'>[];
   busy: boolean;
   error: string;
   onSave: (values: WorkspaceExpertProfileDefinition) => void;
@@ -22,8 +21,7 @@ export function WorkspaceExpertEditor({ expert, profile = false, profiles = [], 
     title: expert?.title ?? '', description: expert?.description ?? '', prompt: expert?.prompt ?? '', executes: expert?.executes ?? false,
     ...(profile && {
       welcome_message: expert?.welcome_message ?? '',
-      workspace: (expert && 'workspace' in expert ? expert.workspace : null)
-        ?? (expert ? EMPTY_EXPERT_WORKSPACE : { ...EMPTY_EXPERT_WORKSPACE, skills: [] }),
+      workspace: (expert && 'workspace' in expert ? expert.workspace : null) ?? EMPTY_EXPERT_WORKSPACE,
     }),
   });
   const canSave = [values.title, values.description, values.prompt].every(value => value.trim());
@@ -66,7 +64,7 @@ export function WorkspaceExpertEditor({ expert, profile = false, profiles = [], 
             允许在此工作空间的沙箱中执行命令和写入文件
           </label>
           {profile && <WorkspaceExpertComposer prompt={values.prompt} workspace={values.workspace ?? EMPTY_EXPERT_WORKSPACE}
-            profiles={profiles} executes={values.executes}
+            executes={values.executes}
             onPrompt={prompt => setValues(current => ({ ...current, prompt }))}
             onChange={workspace => setValues(current => ({ ...current, workspace }))} />}
         </fieldset>

@@ -17,7 +17,7 @@ from deepagents.backends import CompositeBackend, StateBackend
 from deepagents.middleware.filesystem import FilesystemMiddleware
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse, TodoListMiddleware
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-from langchain_core.tools import tool
+from langchain_core.tools import BaseTool, tool
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
@@ -27,8 +27,10 @@ from langsmith import tracing_context
 from openai import APIError
 
 from .activity import Progress
+from .automation_tools import build_automation_tools
+from .automations import AutomationStore
 from .browser_tools import WorkspaceBrowser, browser_tool
-from .catalog import Expert, WorkspaceCatalog, prepare_expert_workspace, prepare_skills
+from .catalog import Expert, WorkspaceCatalog, prepare_expert_workspace
 from .collaboration import SkillLibraryBackend, WorkspaceTeam
 from .image_middleware import WorkspaceImageMiddleware, accepts_images, user_message_with_images
 from .model_output import UNPARSED_TOOL_CALL, has_unparsed_tool_call
@@ -188,6 +190,7 @@ def build_agent(
     progress: Progress, publish, stage_scripts: Callable[[Path | None], None], *, browser: WorkspaceBrowser,
     checkpointer: BaseCheckpointSaver, run_id: str,
     direct_expert: Expert | None = None, expert_root: Path | None = None, attachments: dict[str, bytes] | None = None,
+    automation_tools: list[BaseTool] | None = None,
 ):
     model_name = os.getenv('WORKSPACE_MODEL_NAME') or os.getenv('MODEL_NAME')
     base_url = os.getenv('WORKSPACE_BASE_URL') or os.getenv('BASE_URL') or None
@@ -234,8 +237,8 @@ def build_agent(
         guard: FinalizeRunMiddleware, team: WorkspaceTeam, *, executes: bool, name: str | None = None,
         tools_disabled: frozenset[str] = frozenset(), interactive: bool = False,
     ):
-        today = datetime.now(timezone(timedelta(hours=8))).date()
-        instructions += f'\n北京时间日期为 {today}。'
+        local_time = datetime.now(timezone(timedelta(hours=8)))
+        instructions += f'\n北京时间日期为 {local_time.date()}。'
         middleware: list[AgentMiddleware] = []
         if not executes or tools_disabled.intersection(FILE_WRITE_TOOLS):
             filesystem_tools = list(READ_TOOLS)
@@ -262,6 +265,9 @@ def build_agent(
         asking = interactive and ASK_USER_TOOL not in tools_disabled
         if asking:
             tools.append(ask_user_question)
+        if interactive and automation_tools:
+            tools.extend(tool for tool in automation_tools if tool.name not in tools_disabled)
+            instructions += f'\n需要计算定时任务的相对时间时，使用本轮开始时的北京时间 {local_time.isoformat(timespec="seconds")}。'
         return create_deep_agent(
             model=model, backend=graph_backend, skills=sources, subagents=subagents, name=name,
             system_prompt=f'{instructions}\n\n{CHAT_PROMPT}',
@@ -303,7 +309,7 @@ def build_agent(
         with ExitStack() as resources:
             worker_backend, sources = backend, skills
             if expert.workspace is not None:
-                config_path, skill_path = resources.enter_context(prepare_expert_workspace(catalog, expert))
+                config_path, skill_path = resources.enter_context(prepare_expert_workspace(expert))
                 stage_scripts(skill_path)
                 worker_backend = workspace_backend(skill_path, config_path)
                 sources = ['/skills/'] if skill_path is not None else None
@@ -332,6 +338,8 @@ class ActiveRun:
     stopping: bool = False
     question: PendingQuestion | None = None
     script_access: ScriptHttpAccess | None = None
+    owner: str = ''
+    automation_execution_id: str | None = None
 
     def stop(self):
         if not self.stopping:
@@ -349,6 +357,7 @@ class WorkspaceSandbox:
 class WorkspaceRunner:
     def __init__(self, store: WorkspaceStore, *, checkpointer: BaseCheckpointSaver | None = None):
         self.store = store
+        self.automations = AutomationStore(store)
         self.checkpointer = checkpointer if checkpointer is not None else InMemorySaver()
         self.active: dict[str, ActiveRun] = {}
         self._sandboxes: dict[str, WorkspaceSandbox] = {}
@@ -357,10 +366,12 @@ class WorkspaceRunner:
         self._idle_seconds = configured_positive_int('WORKSPACE_SANDBOX_IDLE_SECONDS', DEFAULT_IDLE_SECONDS)
         self._run_seconds = configured_positive_int('WORKSPACE_RUN_TIMEOUT_SECONDS', DEFAULT_RUN_SECONDS)
 
-    async def start(self, owner: str, space_id: str, query: str, authorization: str = '', *, attachments: tuple[str, ...] = ()) -> dict:
-        run = await asyncio.to_thread(self.store.start_run, owner, space_id, query, attachments)
-        job = self.active[run['id']] = ActiveRun()
-        job.task = asyncio.create_task(self.run(job, run['id'], space_id, query, authorization, run['attachments']))
+    async def start(self, owner: str, space_id: str, query: str, authorization: str = '', *,
+                    attachments: tuple[str, ...] = (), automation_execution_id: str | None = None) -> dict:
+        run = await asyncio.to_thread(self.store.start_run, owner, space_id, query, attachments,
+                                      automation_execution_id=automation_execution_id)
+        job = self.active[run['id']] = ActiveRun(owner=owner, automation_execution_id=automation_execution_id)
+        job.task = asyncio.create_task(self.run(job, run['id'], space_id, run['query'], authorization, run['attachments']))
         return run
 
     def stop(self, run_id: str):
@@ -449,8 +460,10 @@ class WorkspaceRunner:
         *, space_id: str, files: dict[str, bytes] | None,
     ) -> dict:
         loop = asyncio.get_running_loop()
-        remaining = timeout.when() - loop.time()
-        timeout.reschedule(None)
+        remaining = None
+        if job.automation_execution_id is None:
+            remaining = timeout.when() - loop.time()
+            timeout.reschedule(None)
         job.question = question
         progress.question = question.public()
         try:
@@ -459,7 +472,8 @@ class WorkspaceRunner:
         finally:
             job.question = None
             progress.question = None
-            timeout.reschedule(loop.time() + remaining)
+            if remaining is not None:
+                timeout.reschedule(loop.time() + remaining)
 
     async def run(self, job: ActiveRun, run_id: str, space_id: str, query: str, authorization: str, attachments: list[str]):
         progress = Progress()
@@ -526,14 +540,16 @@ class WorkspaceRunner:
                 message.id = run_id
                 messages.append(message)
                 with ExitStack() as resources, tracing_context(enabled=False):
-                    expert_root = None
+                    expert_root = skills_root = None
                     if direct_expert is not None and direct_expert.workspace is not None:
-                        expert_root, skills_root = resources.enter_context(prepare_expert_workspace(catalog, direct_expert))
-                    else:
-                        skills_root = resources.enter_context(prepare_skills(catalog)) if catalog.enabled_skills() else None
+                        expert_root, skills_root = resources.enter_context(prepare_expert_workspace(direct_expert))
+                    automation_tools = None
+                    if direct_expert and direct_expert.profile and job.automation_execution_id is None:
+                        automation_tools = build_automation_tools(self.automations, job.owner, direct_expert.id)
                     agent = build_agent(sandbox, finalizer, catalog, skills_root, progress, publish, stage_scripts,
                                         browser=browser, direct_expert=direct_expert, expert_root=expert_root,
-                                        attachments=attachment_sources, checkpointer=self.checkpointer, run_id=run_id)
+                                        attachments=attachment_sources, checkpointer=self.checkpointer, run_id=run_id,
+                                        automation_tools=automation_tools)
                     graph_input = {'messages': messages}
                     while True:
                         question = None

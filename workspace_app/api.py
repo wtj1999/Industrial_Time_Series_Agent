@@ -19,21 +19,27 @@ from fastapi.responses import JSONResponse
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from pydantic import BaseModel, Field, StringConstraints
 
+from .automation_schedule import AutomationCreate, AutomationPatch
+from .automations import AutomationDispatcher
 from .catalog import (
-    BUILTIN_SKILLS, EXPERT_TEMPLATES, MAX_SKILL_BYTES, SUBAGENT_LIBRARY, CollaborationSettings,
-    ExpertDefinition, ExpertProfileDefinition, ExpertSkillFile, ExpertWorkspace, expert_template, parse_skill,
+    BUILTIN_SKILLS, EXPERT_TEMPLATES, SUBAGENT_LIBRARY, CollaborationSettings,
+    ExpertDefinition, ExpertProfileDefinition, ExpertSkillFile, ExpertWorkspace, Skill, expert_template, parse_skill,
 )
 from .questions import QuestionReply
 from .runner import WorkspaceRunner
 from .sandbox_runtime import IMAGE_FORMATS, MAX_FILES, valid_path
 from .script_http import OperationName, ScriptHttpAccess
-from .skill_packages import MAX_SKILL_PACKAGE_BYTES, MAX_SKILL_UPLOAD_BYTES, PACKAGE_TOO_LARGE, read_skill_package
+from .skill_packages import (
+    MAX_SKILL_PACKAGE_BYTES, MAX_SKILL_UPLOAD_BYTES, PACKAGE_TOO_LARGE, read_skill_package, skill_file_text,
+)
 from .storage import STORAGE_UNAVAILABLE, WorkspaceError, WorkspaceStore
 from .tool_settings import DisabledTools
 
 APP_DIR = Path(__file__).resolve().parent
 PREFIX = '/api/workspace/spaces'
 EXPERT_PREFIX = '/api/workspace/experts'
+SKILL_PREFIX = '/api/workspace/skills'
+AUTOMATION_PREFIX = '/api/workspace/automations'
 PREVIEW_BYTES = 32 * 1024
 logger = logging.getLogger(__name__)
 
@@ -56,10 +62,16 @@ async def lifespan(app: FastAPI):
             runner = app.state.runner = WorkspaceRunner(store, checkpointer=checkpointer)
             async with httpx.AsyncClient(timeout=5, trust_env=False) as account:
                 app.state.account = account
+                dispatcher = AutomationDispatcher(runner)
+                schedule_task = asyncio.create_task(dispatcher.serve())
                 try:
                     yield
                 finally:
-                    await runner.close()
+                    dispatcher.stopping.set()
+                    try:
+                        await schedule_task
+                    finally:
+                        await runner.close()
     finally:
         await asyncio.to_thread(store.close)
 
@@ -113,8 +125,11 @@ class RunRequest(BaseModel):
 
 
 class SkillRequest(BaseModel):
-    content: Annotated[str, StringConstraints(min_length=1, max_length=MAX_SKILL_BYTES)]
-    enable: bool = False
+    content: Annotated[str, StringConstraints(min_length=1)]
+
+
+class SkillFileRequest(BaseModel):
+    content: str
 
 
 class ExpertInstallRequest(BaseModel):
@@ -141,6 +156,42 @@ def health():
     return {'status': 'ok'}
 
 
+@app.get(AUTOMATION_PREFIX)
+def automations(request: Request, owner: Owner, expert_id: Annotated[str | None, Query(max_length=80)] = None):
+    return request.app.state.runner.automations.list_jobs(owner, expert_id)
+
+
+@app.post(AUTOMATION_PREFIX, status_code=201)
+def create_automation(body: AutomationCreate, request: Request, owner: Owner):
+    return request.app.state.runner.automations.create(owner, body.expert_id, body)
+
+
+@app.get(AUTOMATION_PREFIX + '/{job_id}')
+def read_automation(job_id: str, request: Request, owner: Owner):
+    return request.app.state.runner.automations.get(owner, job_id)
+
+
+@app.patch(AUTOMATION_PREFIX + '/{job_id}')
+def update_automation(job_id: str, body: AutomationPatch, request: Request, owner: Owner):
+    return request.app.state.runner.automations.update(owner, job_id, body)
+
+
+@app.delete(AUTOMATION_PREFIX + '/{job_id}', status_code=204)
+def delete_automation(job_id: str, request: Request, owner: Owner):
+    request.app.state.runner.automations.delete(owner, job_id)
+    return Response(status_code=204)
+
+
+@app.get(AUTOMATION_PREFIX + '/{job_id}/runs')
+def automation_history(job_id: str, request: Request, owner: Owner, offset: Annotated[int, Query(ge=0)] = 0):
+    return request.app.state.runner.automations.history(owner, job_id, offset)
+
+
+@app.post(AUTOMATION_PREFIX + '/{job_id}/run-now', status_code=202)
+def run_automation_now(job_id: str, request: Request, owner: Owner):
+    return request.app.state.runner.automations.run_now(owner, job_id)
+
+
 @app.get(EXPERT_PREFIX)
 def expert_profiles(request: Request, owner: Owner):
     return request.app.state.store.list_profiles(owner)
@@ -158,23 +209,7 @@ def expert_skill_library(_owner: Owner):
 
 @app.get(EXPERT_PREFIX + '/skills/{skill_id}')
 def expert_skill_file(skill_id: str, _owner: Owner):
-    skill = BUILTIN_SKILLS.get(skill_id)
-    if skill is None:
-        raise WorkspaceError(404, '技能不存在')
-    return ExpertSkillFile.from_skill(skill).model_dump()
-
-
-@app.get(EXPERT_PREFIX + '/imported-skills')
-def imported_expert_skills(request: Request, owner: Owner):
-    return request.app.state.store.list_imported_skills(owner)
-
-
-@app.get(EXPERT_PREFIX + '/imported-skills/{space_id}/{skill_id}')
-def imported_expert_skill(space_id: str, skill_id: str, request: Request, owner: Owner):
-    skill = request.app.state.store.get_skill(owner, space_id, skill_id)
-    if not skill.custom:
-        raise WorkspaceError(404, '自定义技能不存在')
-    return ExpertSkillFile.from_skill(skill).model_dump()
+    return ExpertSkillFile.from_skill(builtin_skill(skill_id)).model_dump()
 
 
 @app.get(EXPERT_PREFIX + '/subagents')
@@ -306,17 +341,27 @@ def delete_expert(space_id: str, expert_id: str, request: Request, owner: Owner)
     return Response(status_code=204)
 
 
-@app.post(PREFIX + '/{space_id}/skills', status_code=201)
-def import_skill(space_id: str, body: SkillRequest, request: Request, owner: Owner):
+def uploaded_skill_text(content: str) -> bytes:
     try:
-        skill = parse_skill(body.content, custom=True)
+        data = content.encode('utf-8')
+    except UnicodeEncodeError as exc:
+        raise HTTPException(400, '技能文件需使用 UTF-8 编码') from exc
+    if len(data) > MAX_SKILL_PACKAGE_BYTES:
+        raise HTTPException(413, PACKAGE_TOO_LARGE)
+    if b'\0' in data:
+        raise HTTPException(400, '技能文件不能包含空字节')
+    return data
+
+
+def uploaded_markdown(content: str) -> Skill:
+    uploaded_skill_text(content)
+    try:
+        return parse_skill(content, custom=True)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return request.app.state.store.add_skill(owner, space_id, skill, enable=body.enable)
 
 
-@app.post(PREFIX + '/{space_id}/skills/package', status_code=201)
-async def import_skill_package(space_id: str, request: Request, owner: Owner, enable: bool = False):
+async def uploaded_skill_package(request: Request) -> Skill:
     content_type = request.headers.get('content-type', '').partition(';')[0].strip().lower()
     if content_type not in ('application/zip', 'application/json'):
         raise HTTPException(415, '请选择技能文件夹或 ZIP 文件')
@@ -329,20 +374,12 @@ async def import_skill_package(space_id: str, request: Request, owner: Owner, en
         data.extend(chunk)
     try:
         content, files = await asyncio.to_thread(read_skill_package, bytes(data), zipped=zipped)
-        skill = replace(parse_skill(content, custom=True), files=files)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return await asyncio.to_thread(request.app.state.store.add_skill, owner, space_id, skill, enable=enable)
+    return replace(uploaded_markdown(content), files=files)
 
 
-@app.get(PREFIX + '/{space_id}/skills/{skill_id}')
-def skill_detail(space_id: str, skill_id: str, request: Request, owner: Owner):
-    return request.app.state.store.get_skill(owner, space_id, skill_id).detail()
-
-
-@app.get(PREFIX + '/{space_id}/skills/{skill_id}/package')
-def download_skill_package(space_id: str, skill_id: str, request: Request, owner: Owner):
-    skill = request.app.state.store.get_skill(owner, space_id, skill_id)
+def skill_archive(skill: Skill) -> Response:
     if not skill.has_package:
         raise HTTPException(404, '这个技能没有可下载的技能包')
     return Response(skill.original_archive(), media_type='application/zip', headers={
@@ -352,9 +389,133 @@ def download_skill_package(space_id: str, skill_id: str, request: Request, owner
     })
 
 
-@app.delete(PREFIX + '/{space_id}/skills/{skill_id}', status_code=204)
-def delete_skill(space_id: str, skill_id: str, request: Request, owner: Owner):
-    request.app.state.store.remove_skill(owner, space_id, skill_id)
+def builtin_skill(skill_id: str) -> Skill:
+    skill = BUILTIN_SKILLS.get(skill_id)
+    if skill is None:
+        raise WorkspaceError(404, '内置技能不存在')
+    return skill
+
+
+@app.get(SKILL_PREFIX)
+def account_skills(request: Request, owner: Owner):
+    return request.app.state.store.list_account_skills(owner)
+
+
+@app.post(SKILL_PREFIX, status_code=201)
+def import_account_skill(body: SkillRequest, request: Request, owner: Owner):
+    return request.app.state.store.save_account_skill(owner, uploaded_markdown(body.content))
+
+
+@app.post(SKILL_PREFIX + '/package', status_code=201)
+async def import_account_skill_package(request: Request, owner: Owner):
+    skill = await uploaded_skill_package(request)
+    return await asyncio.to_thread(request.app.state.store.save_account_skill, owner, skill)
+
+
+@app.get(SKILL_PREFIX + '/builtin/{skill_id}')
+def builtin_skill_detail(skill_id: str, _owner: Owner):
+    return builtin_skill(skill_id).detail()
+
+
+@app.get(SKILL_PREFIX + '/builtin/{skill_id}/package')
+def download_builtin_skill(skill_id: str, _owner: Owner):
+    return skill_archive(builtin_skill(skill_id))
+
+
+@app.get(SKILL_PREFIX + '/market')
+def skill_market(request: Request, owner: Owner, q: Annotated[str, Query(max_length=200)] = '',
+                 offset: Annotated[int, Query(ge=0)] = 0):
+    return request.app.state.store.list_skill_market(owner, q, offset)
+
+
+@app.get(SKILL_PREFIX + '/market/{publication_id}')
+def market_skill_detail(publication_id: str, request: Request, _owner: Owner):
+    return request.app.state.store.read_market_skill(publication_id).detail()
+
+
+@app.get(SKILL_PREFIX + '/market/{publication_id}/package')
+def download_market_skill(publication_id: str, request: Request, _owner: Owner):
+    return skill_archive(request.app.state.store.read_market_skill(publication_id))
+
+
+@app.post(SKILL_PREFIX + '/market/{publication_id}/install', status_code=201)
+def install_market_skill(publication_id: str, request: Request, owner: Owner):
+    return request.app.state.store.install_market_skill(owner, publication_id)
+
+
+@app.get(SKILL_PREFIX + '/{package_id}')
+def account_skill_detail(package_id: str, request: Request, owner: Owner):
+    skill = request.app.state.store.read_account_skill(owner, package_id)
+    return {**skill.detail(), 'content': skill.content}
+
+
+@app.put(SKILL_PREFIX + '/{package_id}')
+def update_account_skill(package_id: str, body: SkillRequest, request: Request, owner: Owner):
+    return request.app.state.store.save_account_skill(owner, uploaded_markdown(body.content), package_id, keep_files=True)
+
+
+@app.get(SKILL_PREFIX + '/{package_id}/files')
+def account_skill_files(package_id: str, request: Request, owner: Owner):
+    return request.app.state.store.list_account_skill_files(owner, package_id)
+
+
+@app.get(SKILL_PREFIX + '/{package_id}/file')
+def read_account_skill_file(package_id: str, path: FilePath, request: Request, owner: Owner):
+    path = checked_path(path)
+    data = request.app.state.store.read_account_skill_file(owner, package_id, path)
+    return {'path': path, 'content': skill_file_text(data)}
+
+
+@app.put(SKILL_PREFIX + '/{package_id}/file')
+def update_account_skill_file(package_id: str, path: FilePath, body: SkillFileRequest, request: Request, owner: Owner):
+    path = checked_path(path)
+    store = request.app.state.store
+    if path == 'SKILL.md':
+        manifest = uploaded_markdown(body.content)
+        skill = store.save_account_skill(owner, manifest, package_id, keep_files=True)
+        content = manifest.content
+    else:
+        skill = store.save_account_skill_asset(owner, package_id, path, uploaded_skill_text(body.content))
+        content = body.content
+    return {'skill': skill, 'file': {'path': path, 'content': content}}
+
+
+@app.get(SKILL_PREFIX + '/{package_id}/file/download')
+def download_account_skill_file(package_id: str, path: FilePath, request: Request, owner: Owner):
+    path = checked_path(path)
+    data = request.app.state.store.read_account_skill_file(owner, package_id, path)
+    filename = quote(path.rsplit('/', 1)[-1])
+    return Response(data, media_type='application/octet-stream', headers={
+        'Content-Disposition': f"attachment; filename*=UTF-8''{filename}",
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+    })
+
+
+@app.put(SKILL_PREFIX + '/{package_id}/package')
+async def replace_account_skill_package(package_id: str, request: Request, owner: Owner):
+    skill = await uploaded_skill_package(request)
+    return await asyncio.to_thread(request.app.state.store.save_account_skill, owner, skill, package_id)
+
+
+@app.get(SKILL_PREFIX + '/{package_id}/package')
+def download_account_skill(package_id: str, request: Request, owner: Owner):
+    return skill_archive(request.app.state.store.read_account_skill(owner, package_id))
+
+
+@app.put(SKILL_PREFIX + '/{package_id}/publication')
+def publish_account_skill(package_id: str, request: Request, owner: Owner):
+    return request.app.state.store.publish_account_skill(owner, package_id, request.state.workspace_username or '平台用户')
+
+
+@app.delete(SKILL_PREFIX + '/{package_id}/publication')
+def unpublish_account_skill(package_id: str, request: Request, owner: Owner):
+    return request.app.state.store.unpublish_account_skill(owner, package_id)
+
+
+@app.delete(SKILL_PREFIX + '/{package_id}', status_code=204)
+def delete_account_skill(package_id: str, request: Request, owner: Owner):
+    request.app.state.store.delete_account_skill(owner, package_id)
     return Response(status_code=204)
 
 

@@ -83,7 +83,7 @@ services:
       context: .
       target: workspace-backend
       args:
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
         DEBIAN_MIRROR: ${WORKSPACE_BROWSER_DEBIAN_MIRROR:-https://deb.debian.org}
     restart: unless-stopped
     init: true

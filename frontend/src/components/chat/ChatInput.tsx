@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { ArrowUp, FileUp, Loader2, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, FileUp, ImagePlus, Loader2, Paperclip, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/utils/cn';
 
@@ -46,6 +46,7 @@ export function ChatInput(props: Props) {
     busyText,
     stopTitle = '停止生成',
   } = props;
+  const AttachmentIcon = props.imageAttachments ? ImagePlus : Paperclip;
   const [text, setText] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -162,7 +163,7 @@ export function ChatInput(props: Props) {
               )}
               title={props.imageAttachments ? '添加图片' : '上传 CSV / Excel / Parquet'}
             >
-              <Paperclip className="h-4 w-4" />
+              <AttachmentIcon className="h-4 w-4" aria-hidden="true" />
               <input
                 type="file"
                 accept={(props.imageAttachments ? IMAGE_EXTS : ALLOWED_EXTS).join(',')}

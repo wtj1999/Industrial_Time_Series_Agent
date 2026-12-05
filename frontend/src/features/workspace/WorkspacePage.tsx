@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, BarChart3, BookOpen, Bot, Code2, FileText, Folder, FolderOpen, MessageSquare, Plus, Settings2, Terminal, UsersRound } from 'lucide-react';
-import { useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowUpRight, BarChart3, BookOpen, Bot, CalendarClock, Code2, FileText, Folder, FolderOpen, MessageSquare, Plus, Settings2, Terminal, UsersRound } from 'lucide-react';
+import { useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { ChatInput } from '@/components/chat/ChatInput';
 import type { AppOutletContext } from '@/components/layout/AppLayout';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
-import { WorkspaceCatalogPanel } from './WorkspaceCatalogPanel';
+import { WorkspaceAutomationPanel } from './WorkspaceAutomationPanel';
 import { WorkspaceExpertsPanel } from './WorkspaceExpertsPanel';
 import { WorkspaceFilePanel } from './WorkspaceFilePanel';
 import { WorkspaceRunCard } from './WorkspaceRunCard';
 import { WorkspaceSettingsDialog } from './WorkspaceSettingsDialog';
+import { WorkspaceSkillsPanel } from './WorkspaceSkillsPanel';
 import { referencedImages } from './workspaceImages';
 import {
   createSpace, errorMessage, MAX_QUERY_LENGTH, openExpertChat, readRun, readSpace,
@@ -21,31 +22,41 @@ const examples = [
   { title: '编写并验证清洗脚本', prompt: '编写一个复用的传感器 CSV 清洗脚本，处理时间戳、缺失值和重复行，用小样本运行验证并保存产物。', icon: Code2 },
   { title: '绘制时序趋势', prompt: '读取 inputs 中的时序数据，分析采样频率和趋势，生成趋势图和统计摘要。', icon: BarChart3 },
 ];
-const panels = [
-  { id: 'chat', label: '对话', Icon: MessageSquare },
+const workspaceViews = [
+  { id: 'workspace', label: '工作区', Icon: Folder },
+  { id: 'experts', label: '专家', Icon: UsersRound },
   { id: 'skills', label: '技能', Icon: BookOpen },
-  { id: 'files', label: '工作区文件', Icon: Folder },
+  { id: 'automation', label: '自动化', Icon: CalendarClock },
 ] as const;
 
 export function WorkspacePage() {
   const { spaceId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
-  const showExperts = params.get('view') === 'experts';
+  const view = workspaceViews.find(item => item.id === params.get('view'))?.id ?? 'workspace';
+  const showExperts = view === 'experts';
+  const initialPrompt = typeof location.state?.workspacePrompt === 'string' ? location.state.workspacePrompt : '';
   const { workspaceHistory } = useOutletContext<AppOutletContext>();
   const { spaces, refresh: refreshHistory } = workspaceHistory;
   const [createError, setCreateError] = useState('');
   const [creating, setCreating] = useState(false);
-  const listError = !showExperts && !spaceId && !spaces ? workspaceHistory.error : '';
+  const listError = view === 'workspace' && !spaceId && !spaces ? workspaceHistory.error : '';
 
   useEffect(() => {
-    if (!showExperts && !spaceId && spaces?.[0]) navigate(workspaceUrl(spaces[0].id), { replace: true });
-  }, [navigate, showExperts, spaceId, spaces]);
+    if (view === 'workspace' && !spaceId && spaces?.[0]) navigate(workspaceUrl(spaces[0].id), { replace: true });
+  }, [navigate, view, spaceId, spaces]);
 
-  const openChat = async (expertId: string, fresh = false) => {
+  useEffect(() => {
+    if (initialPrompt && view === 'workspace' && spaceId) {
+      navigate(location.pathname, { replace: true });
+    }
+  }, [initialPrompt, location.pathname, navigate, spaceId, view]);
+
+  const openChat = async (expertId: string, fresh = false, prompt = '') => {
     const space = await openExpertChat(expertId, fresh);
     void refreshHistory();
-    navigate(workspaceUrl(space.id));
+    navigate(workspaceUrl(space.id), { state: prompt ? { workspacePrompt: prompt } : null });
   };
 
   const newSpace = async () => {
@@ -74,11 +85,8 @@ export function WorkspacePage() {
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div role="group" aria-label="我的空间视图" className="flex gap-0.5 rounded-lg bg-steel-100 p-0.5">
-            {([
-              { label: '工作区', Icon: Folder, experts: false },
-              { label: '专家', Icon: UsersRound, experts: true },
-            ]).map(({ label, Icon, experts }) => <button key={label} type="button" aria-pressed={showExperts === experts}
-              onClick={() => { if (showExperts !== experts) setParams(experts ? { view: 'experts' } : {}); }}
+            {workspaceViews.map(({ label, Icon, id }) => <button key={id} type="button" aria-pressed={view === id}
+              onClick={() => { if (view !== id) setParams(id === 'workspace' ? {} : { view: id }); }}
               className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-steel-600 hover:text-brand-700 focus-visible:outline-brand-500 aria-pressed:bg-white aria-pressed:font-medium aria-pressed:text-brand-700">
               <Icon size={14} aria-hidden="true" /> {label}
             </button>)}
@@ -90,13 +98,16 @@ export function WorkspacePage() {
         {createError || listError}
         {listError && <Button size="sm" variant="secondary" onClick={() => void refreshHistory()}>重试</Button>}
       </div>}
-      {spaceId ? <WorkspaceConversation key={spaceId} id={spaceId} showExperts={showExperts} onChat={openChat} onRunStarted={refreshHistory} />
+      {view === 'skills' ? <WorkspaceSkillsPanel />
+      : view === 'automation' ? <WorkspaceAutomationPanel onOpenSpace={id => navigate(workspaceUrl(id))}
+        onExample={(id, prompt) => openChat(id, false, prompt)} onExperts={() => setParams({ view: 'experts' })} onChanged={refreshHistory} />
+      : spaceId ? <WorkspaceConversation key={spaceId} id={spaceId} showExperts={showExperts} initialPrompt={initialPrompt} onChat={openChat} onRunStarted={refreshHistory} />
       : showExperts ? <WorkspaceExpertsPanel onChat={openChat} /> : spaces ? (
         <section className="surface grid min-h-0 flex-1 place-items-center p-6 text-center">
           <div className="max-w-md">
             <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-brand-100 bg-brand-50 text-brand-600" aria-hidden="true"><Terminal size={27} /></span>
             <h2 className="mt-4 text-lg font-semibold text-steel-900">创建一个工作空间</h2>
-            <p className="mt-2 text-sm leading-6 text-steel-600">上传数据或描述任务，让智能体编写脚本、执行分析并保存产物。</p>
+            <p className="mt-2 text-sm leading-6 text-steel-600">和小时开始一段新对话，上传数据或直接描述要完成的任务。</p>
             <Button className="mt-5" loading={creating} onClick={() => void newSpace()}><Plus size={16} /> 新建工作空间</Button>
           </div>
         </section>
@@ -105,9 +116,10 @@ export function WorkspacePage() {
   );
 }
 
-function WorkspaceConversation({ id, showExperts, onChat, onRunStarted }: {
+function WorkspaceConversation({ id, showExperts, initialPrompt, onChat, onRunStarted }: {
   id: string;
   showExperts: boolean;
+  initialPrompt: string;
   onChat: (expertId: string, fresh?: boolean) => Promise<void>;
   onRunStarted: () => Promise<void>;
 }) {
@@ -115,8 +127,8 @@ function WorkspaceConversation({ id, showExperts, onChat, onRunStarted }: {
   const [error, setError] = useState('');
   const [progressError, setProgressError] = useState('');
   const [pending, setPending] = useState<'submit' | 'upload' | 'chat' | null>(null);
-  const [injectedText, setInjectedText] = useState('');
-  const [panel, setPanel] = useState<typeof panels[number]['id']>('chat');
+  const [injectedText, setInjectedText] = useState(initialPrompt);
+  const [filesOpen, setFilesOpen] = useState(false);
   const [catalogRevision, setCatalogRevision] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -124,6 +136,7 @@ function WorkspaceConversation({ id, showExperts, onChat, onRunStarted }: {
   const uploadedImages = useRef(new WeakMap<File, { spaceId: string; path: string }>());
   const running = space?.runs.find(run => run.status === 'running');
   const runId = running?.id;
+  const isAutomationSpace = space?.automation;
   const waitingForAnswer = Boolean(running?.progress.question);
   const runs = space?.runs;
   const files = space?.files;
@@ -149,6 +162,18 @@ function WorkspaceConversation({ id, showExperts, onChat, onRunStarted }: {
     });
     return () => controller.abort();
   }, [refresh]);
+
+  useEffect(() => {
+    if (!isAutomationSpace || runId || pending) return;
+    const controller = new AbortController();
+    let timer: number;
+    const poll = async () => {
+      if (!document.hidden) await refresh(controller.signal).catch(() => {});
+      if (!controller.signal.aborted) timer = window.setTimeout(() => void poll(), 2500);
+    };
+    timer = window.setTimeout(() => void poll(), 2500);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [isAutomationSpace, pending, refresh, runId]);
 
   useEffect(() => {
     if (!runId) return;
@@ -177,8 +202,8 @@ function WorkspaceConversation({ id, showExperts, onChat, onRunStarted }: {
   }, [id, refresh, runId]);
 
   useEffect(() => {
-    if (!showExperts && panel === 'chat' && followActivity.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [panel, showExperts, space?.runs]);
+    if (!showExperts && !filesOpen && followActivity.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [filesOpen, showExperts, space?.runs]);
 
   const clearInjected = useCallback(() => setInjectedText(''), []);
   const submit = async (query: string, attachments: File[]) => {
@@ -241,7 +266,6 @@ function WorkspaceConversation({ id, showExperts, onChat, onRunStarted }: {
     </div> : <Spinner className="h-5 w-5" label="读取工作空间…" />}
   </div>}</>;
 
-  const skillsOpen = panel === 'skills';
   const suggestions = expert ? expert.quick_prompts.map(item => ({ ...item, icon: MessageSquare })) : examples;
   const newExpertChat = async () => {
     if (!expert || pending) return;
@@ -271,16 +295,12 @@ function WorkspaceConversation({ id, showExperts, onChat, onRunStarted }: {
             <Terminal size={12} aria-hidden="true" /> Docker 沙箱
           </span>}
         </div>
-        <div role="group" aria-label="工作区视图" className="order-last flex max-w-full flex-wrap gap-0.5 rounded-lg bg-steel-100 p-0.5 sm:order-none">
-          {panels.map(({ id: tab, label, Icon }) => (
-            <button key={tab} type="button" aria-pressed={panel === tab} onClick={() => setPanel(tab)}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs text-steel-600 hover:text-brand-700 focus-visible:outline-brand-500 aria-pressed:bg-white aria-pressed:font-medium aria-pressed:text-brand-700 ${tab === 'files' ? 'xl:hidden' : ''}`}>
-              <Icon size={14} aria-hidden="true" /> {label}
-              {tab === 'files' && space.files.length > 0 && <span className="text-steel-500">{space.files.length}</span>}
-            </button>
-          ))}
-        </div>
         <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant={filesOpen ? 'subtle' : 'secondary'} className="xl:hidden"
+            aria-pressed={filesOpen} onClick={() => setFilesOpen(open => !open)}>
+            <Folder size={14} aria-hidden="true" /> 工作区文件
+            {space.files.length > 0 && <span className="text-steel-500">{space.files.length}</span>}
+          </Button>
           {expert && !expert.archived && <Button type="button" size="sm" variant="secondary" loading={pending === 'chat'}
             disabled={pending !== null} onClick={() => void newExpertChat()}><Plus size={15} aria-hidden="true" /> 新建对话</Button>}
           {!retired && <Button type="button" size="sm" variant="secondary" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}>
@@ -289,9 +309,8 @@ function WorkspaceConversation({ id, showExperts, onChat, onRunStarted }: {
         </div>
       </header>
       {(error || progressError) && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error || progressError}</p>}
-      {skillsOpen && <WorkspaceCatalogPanel section="skills" spaceId={id} active={busy || retired} revision={catalogRevision} />}
-      <div className={skillsOpen ? 'hidden' : 'grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(290px,340px)]'}>
-        <section aria-label={expert ? '专家对话' : '工作空间对话'} className={`surface min-h-0 min-w-0 flex-col overflow-hidden ${panel === 'chat' ? 'flex' : 'hidden'} xl:flex`}>
+      <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(290px,340px)]">
+        <section aria-label={expert ? '专家对话' : '工作空间对话'} className={`surface min-h-0 min-w-0 flex-col overflow-hidden ${filesOpen ? 'hidden' : 'flex'} xl:flex`}>
           <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5"
             onScroll={event => { const element = event.currentTarget; followActivity.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }}>
             {space.runs.length ? <div className="mx-auto max-w-3xl space-y-6">{space.runs.map(run => (
@@ -324,7 +343,7 @@ function WorkspaceConversation({ id, showExperts, onChat, onRunStarted }: {
         </section>
         <WorkspaceFilePanel id={id} files={space.files} revision={revision}
           busy={Boolean(runId && !waitingForAnswer) || pending !== null || retired} uploading={pending === 'upload'}
-          onUpload={file => void upload(file)} onRefresh={refreshFiles} className={`${panel === 'files' ? 'flex' : 'hidden'} xl:flex`} />
+          onUpload={file => void upload(file)} onRefresh={refreshFiles} className={`${filesOpen ? 'flex' : 'hidden'} xl:flex`} />
       </div>
       {settingsOpen && !showExperts && <WorkspaceSettingsDialog spaceId={id} title={space.title} active={busy} direct={!!expert}
         onClose={() => setSettingsOpen(false)} onSaved={() => setCatalogRevision(value => value + 1)} />}

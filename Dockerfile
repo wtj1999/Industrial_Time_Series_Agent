@@ -74,7 +74,7 @@ RUN sed -i "s|http://deb.debian.org|${DEBIAN_MIRROR%/}|g" /etc/apt/sources.list.
     && rm -rf /var/lib/apt/lists/*
 
 COPY workspace_app/requirements.txt ./requirements.txt
-ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 RUN pip install --index-url "${PIP_INDEX_URL}" -r requirements.txt
 COPY workspace_app ./workspace_app
 

@@ -26,6 +26,8 @@ const TABS = [
   { id: 'market', label: '专家市场', icon: Store },
 ] as const;
 type Tab = typeof TABS[number]['id'];
+const isDefaultExpert = (profile: WorkspaceExpertProfile) =>
+  profile.template_kind === 'builtin' && profile.template_id === 'general-assistant';
 const AVATARS: Record<string, [LucideIcon, string]> = {
   'general-assistant': [Bot, 'bg-amber-50 text-amber-700'],
   'ai-coding-coach': [Code2, 'bg-sky-50 text-sky-700'],
@@ -167,7 +169,7 @@ export function WorkspaceExpertsPanel({ spaceId, active = false, revision = 0, o
     setManagement(null);
   });
 
-  const install = (kind: ExpertTemplateKind, id: string, values: WorkspaceExpertInstall) => perform(async () => {
+  const install = (kind: ExpertTemplateKind, id: string, values?: WorkspaceExpertInstall) => perform(async () => {
     const profile = await installExpertTemplate(kind, id, values);
     upsert(profile);
     setPreview(null);
@@ -200,15 +202,15 @@ export function WorkspaceExpertsPanel({ spaceId, active = false, revision = 0, o
   return (
     <section aria-label="专家中心" className="flex min-h-0 flex-1 flex-col gap-3">
       <nav aria-label="专家视图" className="surface flex shrink-0 gap-1 overflow-x-auto px-2 sm:gap-3 sm:px-4">
-        {TABS.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-pressed={tab === id}
+        {TABS.filter(item => item.id !== 'team' || spaceId).map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-pressed={tab === id}
           onClick={() => selectTab(id)}
           className="inline-flex shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2 py-3 text-xs font-medium text-steel-600 hover:text-brand-700 focus-visible:outline-brand-500 aria-pressed:border-brand-600 aria-pressed:text-brand-700 sm:px-3 sm:text-sm">
           <Icon size={16} aria-hidden="true" />{label}
         </button>)}
       </nav>
-      {tab === 'team' ? spaceId ? <WorkspaceCatalogPanel section="experts" spaceId={spaceId} active={active} revision={revision} /> : (
+      {tab === 'team' ? spaceId ? <WorkspaceCatalogPanel spaceId={spaceId} active={active} revision={revision} /> : (
         <div className="surface grid flex-1 place-items-center p-5 text-center">
-          <p className="text-sm text-steel-600">打开或新建一个通用工作空间，即可选择参与协作的专家。</p>
+          <p className="text-sm text-steel-600">从「历史工作」打开协作空间，即可管理参与分工的专家。</p>
         </div>
       ) : (
         <div className="surface flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -251,8 +253,8 @@ export function WorkspaceExpertsPanel({ spaceId, active = false, revision = 0, o
               <ul className="grid gap-3 md:grid-cols-2 min-[1600px]:grid-cols-3">
                 {isMine ? visibleProfiles.map(profile => <ExpertCard key={profile.id} title={profile.title}
                   description={profile.description} avatar={profile.template_id ?? profile.id} highlighted={recentId === profile.id}
-                  source={profile.template_kind === 'market' ? '市场模板' : profile.template_id ? '内置模板' : '自定义'}
-                  badge={profile.publication_id ? '已发布' : undefined}>
+                  source={profile.template_kind === 'market' ? '市场模板' : profile.template_id ? '来自内置模板' : '自定义'}
+                  badge={isDefaultExpert(profile) ? '默认' : profile.publication_id ? '已发布' : undefined}>
                   <Button type="button" size="sm" variant="subtle" disabled={busy} aria-label={`与 ${profile.title} 对话`}
                     onClick={() => void perform(() => onChat(profile.id))}><MessageSquare size={14} aria-hidden="true" /> 对话</Button>
                   <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`编辑专家 ${profile.title}`}
@@ -266,16 +268,19 @@ export function WorkspaceExpertsPanel({ spaceId, active = false, revision = 0, o
                   const kind = tab === 'builtin' ? 'builtin' : 'market';
                   const installed = findInstalled(kind, template.id);
                   const view = () => { setError(''); setPreview({ kind, template }); };
+                  const createLabel = kind === 'builtin' ? '创建到我的专家' : '从模板创建';
+                  const create = kind === 'builtin' ? () => void install(kind, template.id) : view;
                   return <ExpertCard key={template.id} title={template.title} description={template.description} avatar={template.id}
                     source={template.publisher ?? (template.source === 'octop' ? 'Octop' : '平台内置')}
                     badge={installed ? '已创建' : undefined}>
                     <Button type="button" size="sm" variant="subtle" disabled={busy}
-                      aria-label={`${installed ? '查看已创建专家' : '从模板创建'} ${template.title}`}
-                      onClick={installed ? () => showProfile(installed) : view}>
+                      aria-label={`${installed ? '查看已创建专家' : createLabel} ${template.title}`}
+                      onClick={installed ? () => showProfile(installed) : create}>
                       {installed ? <Check size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
-                      {installed ? '查看我的专家' : '从模板创建'}
+                      {installed ? '查看我的专家' : createLabel}
                     </Button>
-                    <Button type="button" size="sm" variant="ghost" aria-label={`查看模板 ${template.title}`} onClick={view}>详情</Button>
+                    <Button type="button" size="sm" variant="ghost" disabled={busy}
+                      aria-label={`查看模板 ${template.title}`} onClick={view}>详情</Button>
                   </ExpertCard>;
                 })}
               </ul>
@@ -287,14 +292,13 @@ export function WorkspaceExpertsPanel({ spaceId, active = false, revision = 0, o
         </div>
       )}
       {editor && <WorkspaceExpertEditor expert={editorExpert} profile busy={busy} error={error}
-        profiles={(profiles ?? []).filter(item => item.id !== editorExpert?.id)}
         onClose={() => { setError(''); setEditor(null); }} onSave={values => void save(values)}
-        onRemove={editorExpert ? () => void archive(editorExpert) : undefined} />}
-      {preview && <WorkspaceExpertTemplateDrawer template={preview.template} kind={preview.kind} busy={busy} error={error} profiles={profiles ?? []}
+        onRemove={editorExpert && !isDefaultExpert(editorExpert) ? () => void archive(editorExpert) : undefined} />}
+      {preview && <WorkspaceExpertTemplateDrawer template={preview.template} kind={preview.kind} busy={busy} error={error}
         installed={!!findInstalled(preview.kind, preview.template.id)} onClose={() => { setError(''); setPreview(null); }}
         onInstall={values => void install(preview.kind, preview.template.id, values)} />}
       {management && <WorkspaceExpertManageDrawer profile={management.profile} section={management.section}
-        profiles={(profiles ?? []).filter(item => item.id !== management.profile.id)} busy={busy} error={error}
+        busy={busy} error={error}
         onClose={() => { setError(''); setManagement(null); }} onSave={settings => void saveSettings(settings)} />}
       {publication && <WorkspaceResourceDrawer title={publication.publication_id ? '管理发布' : '发布到专家市场'}
         subtitle={publication.title} busy={busy} onClose={() => { setError(''); setPublication(null); }} footer={<>

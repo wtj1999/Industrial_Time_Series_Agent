@@ -3,11 +3,11 @@ import { Download, FileText } from 'lucide-react';
 import { Markdown } from '@/components/chat/Markdown';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
-import { downloadSkillPackage, errorMessage, readSkill, type WorkspaceSkill, type WorkspaceSkillDetail as SkillDetail } from './api';
+import { downloadSkillPackage, errorMessage, readSkill, type WorkspaceSkill, type WorkspaceSkillDetail as SkillDetail, type WorkspaceSkillLocation } from './api';
 import { WorkspaceResourceDrawer } from './WorkspaceResourceDrawer';
 
-export function WorkspaceSkillDetail({ spaceId, skill, onClose }: {
-  spaceId: string;
+export function WorkspaceSkillDetail({ location, skill, onClose }: {
+  location: WorkspaceSkillLocation;
   skill: WorkspaceSkill;
   onClose: () => void;
 }) {
@@ -16,23 +16,24 @@ export function WorkspaceSkillDetail({ spaceId, skill, onClose }: {
   const [original, setOriginal] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
+  const { scope, id } = location;
 
   useEffect(() => {
     const request = new AbortController();
     setError('');
-    void readSkill(spaceId, skill.id, request.signal).then(result => {
+    void readSkill({ scope, id }, request.signal).then(result => {
       if (!request.signal.aborted) setDetail(result);
     }).catch(err => {
       if (!request.signal.aborted) setError(errorMessage(err));
     });
     return () => request.abort();
-  }, [spaceId, skill.id, attempt]);
+  }, [scope, id, attempt]);
 
   const download = async () => {
     setDownloading(true);
     setError('');
     try {
-      await downloadSkillPackage(spaceId, skill.id);
+      await downloadSkillPackage(location, skill.id);
     } catch (err) {
       setError(errorMessage(err));
     } finally {

@@ -10,6 +10,8 @@ const labels: Record<string, string> = {
   glob: '查找文件', grep: '搜索内容', delete: '删除文件', execute: '执行命令', task: '委派子任务',
   install_python_packages: '安装 Python 依赖', ask_user_question: '向你提问',
   web_fetch: '抓取网页', browser_use: '使用浏览器',
+  cronjob_list: '列出定时任务', cronjob_get: '查看定时任务', cronjob_create: '创建定时任务',
+  cronjob_update: '更新定时任务', cronjob_delete: '删除定时任务', cronjob_run_now: '立即执行定时任务',
 };
 const delegationStates: Record<WorkspaceDelegation['state'], string> = {
   queued: '排队中', running: '执行中', completed: '已完成', failed: '未完成', stopped: '已停止',

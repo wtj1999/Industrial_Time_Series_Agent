@@ -3,7 +3,7 @@ import { FolderOpen, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { Spinner } from '@/components/ui/Spinner';
-import { errorMessage, importSkill, importSkillPackage, MAX_SKILL_BYTES, type WorkspaceSkill } from './api';
+import { errorMessage, saveSkill, saveSkillPackage, type WorkspaceAccountSkill } from './api';
 
 const MAX_PACKAGE_BYTES = 8 * 1024 * 1024;
 const MAX_PACKAGE_FILES = 256;
@@ -31,9 +31,8 @@ function encodeFile(file: File): Promise<string> {
   });
 }
 
-export function WorkspaceSkillImportDialog({ spaceId, onImported, onClose }: {
-  spaceId: string;
-  onImported: (skill: WorkspaceSkill, enabled: boolean) => void;
+export function WorkspaceSkillImportDialog({ onImported, onClose }: {
+  onImported: (skill: WorkspaceAccountSkill) => void;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -42,7 +41,6 @@ export function WorkspaceSkillImportDialog({ spaceId, onImported, onClose }: {
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const uploading = useRef(false);
-  const [enable, setEnable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
@@ -72,20 +70,20 @@ export function WorkspaceSkillImportDialog({ spaceId, onImported, onClose }: {
       const first = files.entries().next().value;
       if (!first) throw new Error('请上传技能文件或包含 SKILL.md 的文件夹');
       const [path, file] = first;
-      let skill: WorkspaceSkill;
+      let skill: WorkspaceAccountSkill;
       if (files.size === 1 && !path.includes('/') && /\.md$/i.test(path)) {
-        if (file.size > MAX_SKILL_BYTES) throw new Error('SKILL.md 大小不能超过 24 KB');
-        skill = await importSkill(spaceId, await file.text(), enable);
+        if (file.size > MAX_PACKAGE_BYTES) throw new Error('技能包大小不能超过 8 MB');
+        skill = await saveSkill(await file.text());
       } else if (files.size === 1 && !path.includes('/') && /\.zip$/i.test(path)) {
-        skill = await importSkillPackage(spaceId, file, enable);
+        skill = await saveSkillPackage(file);
       } else {
         if (![...files.keys()].some(name => name === 'SKILL.md' || name.endsWith('/SKILL.md'))) {
           throw new Error('文件夹中缺少 SKILL.md');
         }
         const encoded = await Promise.all([...files].map(async ([name, entry]) => [name, await encodeFile(entry)] as const));
-        skill = await importSkillPackage(spaceId, Object.fromEntries(encoded), enable);
+        skill = await saveSkillPackage(Object.fromEntries(encoded));
       }
-      onImported(skill, enable);
+      onImported(skill);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -123,20 +121,17 @@ export function WorkspaceSkillImportDialog({ spaceId, onImported, onClose }: {
         onDragLeave={() => setDragging(false)} onDrop={drop}
         className={`flex min-h-32 w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-4 py-6 text-sm font-medium text-brand-800 transition-colors hover:border-brand-500 hover:bg-brand-50 focus-visible:outline-brand-500 disabled:cursor-wait ${dragging ? 'border-brand-500 bg-brand-50' : 'border-steel-300 bg-steel-50/60'}`}>
         {busy ? <Spinner className="h-6 w-6" /> : <Upload size={24} className="text-brand-600" aria-hidden="true" />}
-        {busy ? '正在导入技能…' : '拖拽文件夹或点击上传'}
+        {busy ? '正在保存技能…' : '拖拽文件夹或点击上传'}
       </button>
       <input ref={fileInput} hidden type="file" aria-label="选择 ZIP 或 Markdown 文件" accept=".zip,.md,application/zip,text/markdown"
         onChange={event => select(event.currentTarget)} />
       <input ref={folderInput} hidden type="file" multiple aria-label="选择技能文件夹" onChange={event => select(event.currentTarget)} />
-      <label className="flex items-center gap-2 text-xs text-steel-700">
-        <input type="checkbox" checked={enable} disabled={busy} onChange={event => setEnable(event.target.checked)} className="accent-brand-600" />
-        导入后在当前空间启用
-      </label>
       <div id={helpId} className="space-y-1.5 text-xs text-steel-600">
         <h4 className="font-semibold text-steel-900">文件要求</h4>
         <ul className="list-disc space-y-1 pl-4">
           <li>文件夹或 ZIP 内需包含一份 SKILL.md，技能包大小不超过 8 MB。</li>
           <li>Markdown 需包含 YAML 格式的技能名称和描述，以及技能正文。</li>
+          <li>导入新技能时，同一账号内的 name 不能重复。</li>
         </ul>
       </div>
       {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}

@@ -8,10 +8,9 @@ import { WorkspaceResourceDrawer } from './WorkspaceResourceDrawer';
 export const EXPERT_SETTINGS_LABELS = { skills: '技能', subagents: '子智能体', tools: '工具' } as const;
 export type ExpertSettingsSection = keyof typeof EXPERT_SETTINGS_LABELS;
 
-export function WorkspaceExpertManageDrawer({ profile, section, profiles, busy, error, onClose, onSave }: {
+export function WorkspaceExpertManageDrawer({ profile, section, busy, error, onClose, onSave }: {
   profile: WorkspaceExpertProfile;
   section: ExpertSettingsSection;
-  profiles: WorkspaceExpertProfile[];
   busy: boolean;
   error: string;
   onClose: () => void;
@@ -33,7 +32,7 @@ export function WorkspaceExpertManageDrawer({ profile, section, profiles, busy, 
       <Button type="button" size="sm" loading={busy} onClick={save}>保存</Button>
     </>}>
     {section !== 'tools' ? <WorkspaceExpertComposer section={section} prompt={profile.prompt}
-      workspace={workspace} executes={profile.executes} profiles={profiles} onChange={busy ? undefined : setWorkspace} /> :
+      workspace={workspace} executes={profile.executes} onChange={busy ? undefined : setWorkspace} /> :
       <div className="space-y-5">
         <p className="text-xs leading-5 text-steel-600">关闭后，专家在下一轮任务中无法调用该工具。必需工具由系统管理。</p>
         {categories.map(category => <section key={category} aria-label={category} className="space-y-2">

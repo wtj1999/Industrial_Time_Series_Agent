@@ -3,8 +3,9 @@ import { getAuthHeaders, handleUnauthorized } from '@/utils/user';
 const BASE = '/api/workspace';
 const SPACES = '/spaces';
 const EXPERTS = '/experts';
+const SKILLS = '/skills';
+const AUTOMATIONS = '/automations';
 export const MAX_QUERY_LENGTH = 6000;
-export const MAX_SKILL_BYTES = 24 * 1024;
 
 export interface SpaceSummary {
   id: string;
@@ -59,13 +60,40 @@ export interface WorkspaceDetail extends SpaceSummary {
   runs: WorkspaceRun[];
   files: WorkspaceFile[];
   expert?: WorkspaceExpertPersona & { archived: boolean; retired?: boolean };
+  automation?: boolean;
+}
+
+export interface WorkspaceAutomationDefinition {
+  name: string;
+  trigger: string;
+  timezone: string;
+  task_type: 'text' | 'agent';
+  prompt: string;
+  enabled: boolean;
+}
+export interface WorkspaceAutomationExecution {
+  id: string;
+  scheduled_at: number | null;
+  created_at: string;
+  run_id: string | null;
+  status: WorkspaceRun['status'] | 'queued' | 'waiting' | 'skipped' | 'canceled';
+  error: string | null;
+}
+export interface WorkspaceAutomation extends WorkspaceAutomationDefinition {
+  id: string;
+  expert_id: string;
+  expert_title: string;
+  expert_archived: boolean;
+  space_id: string;
+  next_run_at: number | null;
+  latest_execution: WorkspaceAutomationExecution | null;
+  active_execution: WorkspaceAutomationExecution | null;
 }
 export interface WorkspacePreview { text: string | null; truncated: boolean }
 export type WorkspaceMode = 'auto' | 'solo' | 'team';
 export interface WorkspaceCollaborationSettings {
   mode: WorkspaceMode;
   expert_ids: string[];
-  skill_ids: string[];
   instructions: string;
 }
 export interface WorkspaceSkill {
@@ -84,7 +112,26 @@ export interface WorkspaceSkillDetail extends WorkspaceSkill {
   reference_reason: string;
   files: string[];
 }
-export interface WorkspaceImportedSkill extends WorkspaceSkill { space_id: string; space_title: string }
+export interface WorkspaceAccountSkill extends WorkspaceSkill {
+  package_id: string;
+  publication_id: string | null;
+  source_id: string | null;
+  updated_at: string;
+}
+export interface WorkspaceSkillFile {
+  path: string;
+  content: string | null;
+}
+export interface WorkspaceSavedSkillFile {
+  skill: WorkspaceAccountSkill;
+  file: WorkspaceSkillFile;
+}
+export interface WorkspaceMarketSkill extends WorkspaceSkill {
+  publication_id: string;
+  publisher: string;
+  installed: boolean;
+}
+export interface WorkspaceSkillLocation { scope: 'mine' | 'builtin' | 'market'; id: string }
 export interface WorkspaceExpertDefinition {
   title: string;
   description: string;
@@ -98,6 +145,8 @@ export interface WorkspaceExpertSkillFile extends WorkspaceExpertFile {
   reference_reason: string;
   custom?: boolean;
   files?: Record<string, string>;
+  package_id?: string;
+  file_paths?: string[];
 }
 export interface WorkspaceSubagentFile extends WorkspaceExpertFile { executes: boolean }
 export interface WorkspaceSubagentSummary { id: string; title: string; description: string; category: string }
@@ -163,7 +212,6 @@ export interface WorkspaceExpertMarket {
 export interface WorkspaceCollaboration {
   settings: WorkspaceCollaborationSettings;
   experts: WorkspaceExpert[];
-  skills: WorkspaceSkill[];
 }
 
 async function request(path: string, options: RequestInit = {}) {
@@ -175,7 +223,7 @@ async function request(path: string, options: RequestInit = {}) {
     const body = await response.json().catch(() => null);
     const detail = body?.detail;
     if (typeof detail === 'string') throw new Error(detail);
-    if (path.startsWith(EXPERTS) && Array.isArray(detail) && typeof detail[0]?.msg === 'string') {
+    if ((path.startsWith(EXPERTS) || path.startsWith(SKILLS) || path.startsWith(AUTOMATIONS)) && Array.isArray(detail) && typeof detail[0]?.msg === 'string') {
       throw new Error(detail[0].msg.replace(/^Value error, /, ''));
     }
     throw new Error('工作空间请求失败，请稍后重试');
@@ -189,6 +237,20 @@ async function json<T>(path: string, options?: RequestInit): Promise<T> {
 
 const spacePath = (id: string) => `${SPACES}/${encodeURIComponent(id)}`;
 const runPath = (spaceId: string, runId: string) => `${spacePath(spaceId)}/runs/${encodeURIComponent(runId)}`;
+const automationPath = (id: string) => `${AUTOMATIONS}/${encodeURIComponent(id)}`;
+export const listAutomations = (signal?: AbortSignal) => json<WorkspaceAutomation[]>(AUTOMATIONS, { signal });
+export const createAutomation = (definition: WorkspaceAutomationDefinition & { expert_id: string }) =>
+  json<WorkspaceAutomation>(AUTOMATIONS, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(definition),
+  });
+export const updateAutomation = (id: string, patch: Partial<WorkspaceAutomationDefinition>) =>
+  json<WorkspaceAutomation>(automationPath(id), {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
+  });
+export const deleteAutomation = (id: string) => request(automationPath(id), { method: 'DELETE' });
+export const runAutomationNow = (id: string) => request(`${automationPath(id)}/run-now`, { method: 'POST' });
+export const listAutomationRuns = (id: string, offset: number, signal?: AbortSignal) =>
+  json<{ items: WorkspaceAutomationExecution[]; has_more: boolean }>(`${automationPath(id)}/runs?offset=${offset}`, { signal });
 export const workspaceUrl = (id: string) => `/workspace/${encodeURIComponent(id)}`;
 export const listSpaces = (signal?: AbortSignal) => json<SpaceSummary[]>(SPACES, { signal });
 export const createSpace = () => json<SpaceSummary>(SPACES, { method: 'POST' });
@@ -217,10 +279,6 @@ export const readExpertProfile = (id: string, signal?: AbortSignal) => json<Work
 export const listExpertSkills = (signal?: AbortSignal) => json<WorkspaceSkill[]>(`${EXPERTS}/skills`, { signal });
 export const readExpertSkill = (id: string, signal?: AbortSignal) =>
   json<WorkspaceExpertSkillFile>(`${EXPERTS}/skills/${encodeURIComponent(id)}`, { signal });
-export const listImportedExpertSkills = (signal?: AbortSignal) =>
-  json<WorkspaceImportedSkill[]>(`${EXPERTS}/imported-skills`, { signal });
-export const readImportedExpertSkill = (spaceId: string, id: string, signal?: AbortSignal) =>
-  json<WorkspaceExpertSkillFile>(`${EXPERTS}/imported-skills/${encodeURIComponent(spaceId)}/${encodeURIComponent(id)}`, { signal });
 export const listExpertSubagents = (signal?: AbortSignal) => json<WorkspaceSubagentSummary[]>(`${EXPERTS}/subagents`, { signal });
 export const readExpertSubagent = (id: string, signal?: AbortSignal) =>
   json<WorkspaceSubagentFile>(`${EXPERTS}/subagents/${encodeURIComponent(id)}`, { signal });
@@ -229,9 +287,9 @@ export const listExpertMarket = (q: string, offset: number, signal?: AbortSignal
   json<WorkspaceExpertMarket>(`${EXPERTS}/market?${new URLSearchParams({ q, offset: String(offset) })}`, { signal });
 export const readExpertTemplate = (kind: ExpertTemplateKind, id: string, signal?: AbortSignal) =>
   json<WorkspaceExpertTemplateDetail>(templatePath(kind, id), { signal });
-export const installExpertTemplate = (kind: ExpertTemplateKind, id: string, values: WorkspaceExpertInstall) =>
+export const installExpertTemplate = (kind: ExpertTemplateKind, id: string, values?: WorkspaceExpertInstall) =>
   json<WorkspaceExpertProfile>(`${templatePath(kind, id)}/install`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values ?? {}),
   });
 export const saveExpertProfile = (definition: WorkspaceExpertProfileDefinition, expertId?: string) =>
   json<WorkspaceExpertProfile>(expertId ? profilePath(expertId) : EXPERTS, {
@@ -249,22 +307,46 @@ export const setExpertPublication = (id: string, published: boolean) =>
   json<WorkspaceExpertProfile>(`${profilePath(id)}/publication`, { method: published ? 'PUT' : 'DELETE' });
 export const openExpertChat = (id: string, fresh = false) =>
   json<SpaceSummary>(`${profilePath(id)}/chat?fresh=${fresh}`, { method: 'POST' });
-export const importSkill = (id: string, content: string, enable: boolean) => json<WorkspaceSkill>(`${spacePath(id)}/skills`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content, enable }),
+const accountSkillPath = (id: string) => `${SKILLS}/${encodeURIComponent(id)}`;
+const accountSkillFilePath = (id: string, path: string, action = '') =>
+  `${accountSkillPath(id)}/file${action}?${new URLSearchParams({ path })}`;
+const skillPath = ({ scope, id }: WorkspaceSkillLocation) => scope === 'mine'
+  ? accountSkillPath(id) : `${SKILLS}/${scope}/${encodeURIComponent(id)}`;
+export const listAccountSkills = (signal?: AbortSignal) => json<WorkspaceAccountSkill[]>(SKILLS, { signal });
+export const readAccountSkill = (id: string, signal?: AbortSignal) =>
+  json<WorkspaceSkillDetail & { content: string }>(accountSkillPath(id), { signal });
+export const listAccountSkillFiles = (id: string, signal?: AbortSignal) =>
+  json<string[]>(`${accountSkillPath(id)}/files`, { signal });
+export const readAccountSkillFile = (id: string, path: string, signal?: AbortSignal) =>
+  json<WorkspaceSkillFile>(accountSkillFilePath(id, path), { signal });
+export const saveAccountSkillFile = (id: string, path: string, content: string) =>
+  json<WorkspaceSavedSkillFile>(accountSkillFilePath(id, path), {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }),
+  });
+export const readSkill = (location: WorkspaceSkillLocation, signal?: AbortSignal) =>
+  json<WorkspaceSkillDetail>(skillPath(location), { signal });
+export const saveSkill = (content: string) => json<WorkspaceAccountSkill>(SKILLS, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }),
 });
-export const importSkillPackage = (id: string, bundle: File | Record<string, string>, enable: boolean) => {
+export const saveSkillPackage = (bundle: File | Record<string, string>) => {
   const zipped = bundle instanceof File;
-  return json<WorkspaceSkill>(`${spacePath(id)}/skills/package?enable=${enable}`, {
+  return json<WorkspaceAccountSkill>(`${SKILLS}/package`, {
     method: 'POST', headers: { 'Content-Type': zipped ? 'application/zip' : 'application/json' },
     body: zipped ? bundle : JSON.stringify(bundle),
   });
 };
-const skillPath = (id: string, skillId: string) => `${spacePath(id)}/skills/${encodeURIComponent(skillId)}`;
-export const readSkill = (id: string, skillId: string, signal?: AbortSignal) =>
-  json<WorkspaceSkillDetail>(skillPath(id, skillId), { signal });
-export const removeSkill = async (id: string, skillId: string) => {
-  await request(skillPath(id, skillId), { method: 'DELETE' });
+export const removeSkill = async (id: string) => {
+  await request(accountSkillPath(id), { method: 'DELETE' });
 };
+export const publishSkill = (id: string, published: boolean) => json<WorkspaceAccountSkill>(`${accountSkillPath(id)}/publication`, {
+  method: published ? 'PUT' : 'DELETE',
+});
+export const listMarketSkills = (query: string, offset: number, signal?: AbortSignal) =>
+  json<{ items: WorkspaceMarketSkill[]; has_more: boolean }>(
+    `${SKILLS}/market?${new URLSearchParams({ q: query, offset: String(offset) })}`, { signal },
+  );
+export const installMarketSkill = (id: string) =>
+  json<WorkspaceAccountSkill>(`${skillPath({ scope: 'market', id })}/install`, { method: 'POST' });
 export const startRun = (id: string, query: string, attachments: string[] = []) => json<WorkspaceRun>(`${spacePath(id)}/runs`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, attachments }),
 });
@@ -290,9 +372,14 @@ export async function downloadFile(id: string, path: string) {
   saveBlob(await readWorkspaceFile(id, path), path.slice(path.lastIndexOf('/') + 1));
 }
 
-export async function downloadSkillPackage(id: string, skillId: string) {
-  const response = await request(`${skillPath(id, skillId)}/package`);
+export async function downloadSkillPackage(location: WorkspaceSkillLocation, skillId: string) {
+  const response = await request(`${skillPath(location)}/package`);
   saveBlob(await response.blob(), `${skillId}.zip`);
+}
+
+export async function downloadAccountSkillFile(id: string, path: string) {
+  const response = await request(accountSkillFilePath(id, path, '/download'));
+  saveBlob(await response.blob(), path.slice(path.lastIndexOf('/') + 1));
 }
 
 function saveBlob(blob: Blob, name: string) {

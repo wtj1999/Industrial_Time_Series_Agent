@@ -4,9 +4,8 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import {
-  errorMessage, listExpertSkills, listExpertSubagents, listImportedExpertSkills, readExpertProfile,
-  readExpertSkill, readExpertSubagent, readImportedExpertSkill,
-  type WorkspaceExpertProfile, type WorkspaceExpertSkillFile, type WorkspaceSubagentFile,
+  errorMessage, listAccountSkills, listExpertSkills, listExpertSubagents, readAccountSkill, readExpertSkill, readExpertSubagent,
+  type WorkspaceExpertSkillFile, type WorkspaceSubagentFile,
 } from './api';
 import { WorkspaceResourceDrawer } from './WorkspaceResourceDrawer';
 
@@ -18,17 +17,14 @@ interface Entry {
   description?: string;
   category?: string;
   availability?: 'available' | 'reference';
-  file?: WorkspaceExpertSkillFile;
-  space_id?: string;
-  space_title?: string;
+  package_id?: string;
+  updated_at?: string;
 }
 
-const IMPORTED_SOURCE = 'imported-skills';
-const entryKey = (item: Entry) => item.space_id ? `${item.space_id}/${item.id}` : item.id;
+const entryKey = (item: Entry) => item.package_id ?? item.id;
 
-export function WorkspaceExpertResourcePicker({ kind, profiles, selected, onPick, onClose }: {
+export function WorkspaceExpertResourcePicker({ kind, selected, onPick, onClose }: {
   kind: ExpertResourceKind;
-  profiles: Pick<WorkspaceExpertProfile, 'id' | 'title'>[];
   selected: string[];
   onPick: (file: Resource) => void;
   onClose: () => void;
@@ -36,7 +32,7 @@ export function WorkspaceExpertResourcePicker({ kind, profiles, selected, onPick
   const skills = kind === 'skills';
   const title = skills ? '添加技能' : '添加子智能体';
   const [items, setItems] = useState<Entry[] | null>(null);
-  const [source, setSource] = useState('');
+  const [source, setSource] = useState('mine');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -50,13 +46,7 @@ export function WorkspaceExpertResourcePicker({ kind, profiles, selected, onPick
     setError('');
     let request: Promise<Entry[]>;
     if (!skills) request = listExpertSubagents(controller.signal);
-    else if (source === IMPORTED_SOURCE) request = listImportedExpertSkills(controller.signal);
-    else if (!source) request = listExpertSkills(controller.signal);
-    else {
-      request = readExpertProfile(source, controller.signal).then(profile => (profile.workspace?.skills ?? []).map(file => ({
-        id: file.id, title: file.title, file, availability: file.reference_reason ? 'reference' : 'available',
-      })));
-    }
+    else request = source === 'mine' ? listAccountSkills(controller.signal) : listExpertSkills(controller.signal);
     void request.then(result => {
       if (!controller.signal.aborted) setItems(result);
     }).catch(err => {
@@ -75,9 +65,11 @@ export function WorkspaceExpertResourcePicker({ kind, profiles, selected, onPick
     setError('');
     try {
       let file: Resource;
-      if (item.file) file = item.file;
-      else if (item.space_id) file = await readImportedExpertSkill(item.space_id, item.id, controller.signal);
-      else if (skills) file = await readExpertSkill(item.id, controller.signal);
+      if (item.package_id) {
+        const skill = await readAccountSkill(item.package_id, controller.signal);
+        file = { id: skill.id, package_id: item.package_id, title: skill.title, content: skill.content,
+          reference_reason: '', file_paths: skill.files.filter(path => path !== 'SKILL.md') };
+      } else if (skills) file = await readExpertSkill(item.id, controller.signal);
       else file = await readExpertSubagent(item.id, controller.signal);
       if (!controller.signal.aborted) onPick(file);
     } catch (err) {
@@ -91,7 +83,7 @@ export function WorkspaceExpertResourcePicker({ kind, profiles, selected, onPick
   const categories = [...new Set(items?.map(item => item.category ?? '').filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   const needle = query.trim().toLowerCase();
   const visible = items?.filter(item => (!category || item.category === category)
-    && [item.id, item.title, item.description ?? '', item.space_title ?? ''].some(value => value.toLowerCase().includes(needle)));
+    && [item.id, item.title, item.description ?? ''].some(value => value.toLowerCase().includes(needle)));
   const selectClass = 'rounded-lg border border-steel-200 bg-white px-2 py-2 text-xs text-steel-700';
 
   return <WorkspaceResourceDrawer title={title} busy={!!adding} onClose={onClose} footer={
@@ -101,9 +93,8 @@ export function WorkspaceExpertResourcePicker({ kind, profiles, selected, onPick
       <div className="flex flex-wrap items-center gap-2">
         {skills && <select value={source} aria-label="技能来源" disabled={!!adding} className={selectClass}
           onChange={event => { setSource(event.target.value); setCategory(''); setQuery(''); }}>
-          <option value="">平台技能库</option>
-          <option value={IMPORTED_SOURCE}>我导入的技能</option>
-          {profiles.map(profile => <option key={profile.id} value={profile.id}>从「{profile.title}」复制</option>)}
+          <option value="mine">我的技能</option>
+          <option value="builtin">内置技能</option>
         </select>}
         {categories.length > 0 && <select value={category} aria-label="目录分类" className={selectClass}
           onChange={event => setCategory(event.target.value)}>
@@ -128,7 +119,8 @@ export function WorkspaceExpertResourcePicker({ kind, profiles, selected, onPick
               <h4 className="break-words text-sm font-semibold text-steel-800">{item.title}</h4>
               {item.availability === 'reference' && <Badge>仅参考</Badge>}
             </div>
-            <p className="break-words text-[11px] text-steel-500">{[item.space_title, item.category, item.id].filter(Boolean).join(' · ')}</p>
+            <p className="break-words text-[11px] text-steel-500">{[item.category, item.id,
+              item.updated_at && new Date(item.updated_at).toLocaleString('zh-CN')].filter(Boolean).join(' · ')}</p>
             {item.description && <p className="mt-1 line-clamp-2 break-words text-xs leading-5 text-steel-600">{item.description}</p>}
           </div>
           <Button type="button" size="sm" variant="subtle" disabled={!!adding || selected.includes(item.id)}
@@ -137,7 +129,8 @@ export function WorkspaceExpertResourcePicker({ kind, profiles, selected, onPick
           </Button>
         </li>)}
       </ul> : <p className="rounded-xl border border-dashed border-steel-200 p-4 text-center text-sm text-steel-500">
-        {query.trim() || category ? '没有找到符合条件的条目。' : '这里暂无可选条目。'}
+        {query.trim() || category ? '没有找到符合条件的条目。' : skills && source === 'mine'
+          ? '可从「我的空间 → 技能」导入技能包，再回来添加给专家。' : '这里暂无可选条目。'}
       </p>)}
     </div>
   </WorkspaceResourceDrawer>;

@@ -9,9 +9,18 @@ ASK_USER_TOOL = 'ask_user_question'
 READ_TOOLS = ('ls', 'read_file', 'glob', 'grep')
 FILE_WRITE_TOOLS = ('write_file', 'edit_file', 'delete', 'execute')
 WRITE_TOOLS = (*FILE_WRITE_TOOLS, 'install_python_packages')
+AUTOMATION_TOOLS = (
+    ('cronjob_list', '列出定时任务', '定时任务'),
+    ('cronjob_get', '查看定时任务', '定时任务'),
+    ('cronjob_create', '创建定时任务', '定时任务'),
+    ('cronjob_update', '更新定时任务', '定时任务'),
+    ('cronjob_delete', '删除定时任务', '定时任务'),
+    ('cronjob_run_now', '立即执行定时任务', '定时任务'),
+)
 ToolSwitch = Literal[
     'write_file', 'edit_file', 'delete', 'execute', 'install_python_packages', 'ask_user_question',
-    'web_fetch', 'browser_use',
+    'web_fetch', 'browser_use', 'cronjob_list', 'cronjob_get', 'cronjob_create', 'cronjob_update',
+    'cronjob_delete', 'cronjob_run_now',
 ]
 CONFIGURABLE_TOOLS = get_args(ToolSwitch)
 DisabledTools = Annotated[list[ToolSwitch], Field(max_length=len(CONFIGURABLE_TOOLS))]
@@ -31,6 +40,7 @@ TOOL_CATALOG = (
     ('web_fetch', '抓取网页', '网页与浏览器'),
     ('browser_use', '使用浏览器', '网页与浏览器'),
     (ASK_USER_TOOL, '向你提问', '用户交互'),
+    *AUTOMATION_TOOLS,
 )
 
 

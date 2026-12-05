@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import yaml
-from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, ValidationError, computed_field, model_validator
+from pydantic import BaseModel, Discriminator, Field, StringConstraints, Tag, TypeAdapter, ValidationError, computed_field, model_validator
 
 from .skill_packages import SkillAssets
 from .tool_settings import DisabledTools
@@ -22,11 +22,8 @@ from .tool_settings import DisabledTools
 LIBRARY = Path(__file__).resolve().parent / 'library'
 CURATED_LIBRARY = LIBRARY / 'curated'
 GENERAL_ASSISTANT_ID = 'general-assistant'
-MAX_SKILL_BYTES = 24 * 1024
-MAX_CUSTOM_SKILLS = 8
 MAX_CUSTOM_EXPERTS = 8
 MAX_EXPERT_PROFILES = 64
-MAX_EXPERT_SKILL_BYTES = 48 * 1024
 CatalogId = Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$', max_length=64)]
 
 
@@ -146,9 +143,7 @@ def required_text(meta: dict, key: str, max_length: int) -> str:
     return value.strip()
 
 
-def parse_skill(text: str, *, custom: bool = False, max_bytes: int = MAX_SKILL_BYTES) -> Skill:
-    if len(text.encode('utf-8')) > max_bytes:
-        raise ValueError(f'SKILL.md 大小不能超过 {max_bytes // 1024} KB')
+def parse_skill(text: str, *, custom: bool = False) -> Skill:
     meta, body = read_manifest(text)
     name = required_text(meta, 'name', 64)
     try:
@@ -167,7 +162,7 @@ def load_builtin_skills() -> dict[str, Skill]:
     for path in sorted((CURATED_LIBRARY / 'skills').glob('*/SKILL.md')):
         content = path.read_text(encoding='utf-8')
         metadata, _ = read_manifest(content)
-        skill = parse_skill(content, max_bytes=MAX_EXPERT_SKILL_BYTES)
+        skill = parse_skill(content)
         source = 'workspace' if metadata.get('source') == 'workspace' else 'octop'
         skills[skill.id] = replace(
             skill, original_dir=path.parent, reference_reason=metadata.get('reference_reason', ''), source=source,
@@ -180,13 +175,13 @@ BUILTIN_SKILLS = load_builtin_skills()
 
 class ExpertSkillFile(BaseModel):
     id: CatalogId
-    content: Annotated[str, StringConstraints(min_length=1, max_length=MAX_EXPERT_SKILL_BYTES)]
+    content: Annotated[str, StringConstraints(min_length=1)]
     custom: bool = False
     files: SkillAssets = Field(default_factory=dict)
 
     @cached_property
     def skill(self) -> Skill:
-        parsed = replace(parse_skill(self.content, custom=True, max_bytes=MAX_EXPERT_SKILL_BYTES), files=self.files)
+        parsed = replace(parse_skill(self.content, custom=True), files=self.files)
         if self.custom or self.files:
             return parsed
         source = BUILTIN_SKILLS.get(self.id)
@@ -219,6 +214,23 @@ class ExpertSkillFile(BaseModel):
         return cls(id=skill.id, content=f'---\n{header}---\n\n{instructions}\n', custom=skill.custom, files=skill.files)
 
 
+class ExpertSkillReference(BaseModel):
+    id: CatalogId
+    package_id: Annotated[str, StringConstraints(pattern=r'^[0-9a-f]{32}$')]
+
+
+def _skill_selection_type(value) -> str:
+    if isinstance(value, ExpertSkillReference) or isinstance(value, dict) and 'package_id' in value:
+        return 'reference'
+    return 'file'
+
+
+ExpertSkillSelection = Annotated[
+    Annotated[ExpertSkillReference, Tag('reference')] | Annotated[ExpertSkillFile, Tag('file')],
+    Discriminator(_skill_selection_type),
+]
+
+
 class ExpertSubagentFile(BaseModel):
     id: CatalogId
     content: Annotated[str, StringConstraints(min_length=1, max_length=32000)]
@@ -247,8 +259,7 @@ class ExpertSubagentFile(BaseModel):
 
 class ExpertWorkspace(BaseModel):
     action_guide: Annotated[str, StringConstraints(max_length=20000)] = ''
-    # Null keeps the inherited session skills of an existing expert.
-    skills: list[ExpertSkillFile] | None = Field(default=None, max_length=32)
+    skills: list[ExpertSkillSelection] | None = Field(default=None, max_length=32)
     subagents: list[ExpertSubagentFile] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode='after')
@@ -285,7 +296,6 @@ SUBAGENT_LIBRARY = load_subagent_library()
 class CollaborationSettings(BaseModel):
     mode: Literal['auto', 'solo', 'team'] = 'auto'
     expert_ids: list[CatalogId] = Field(default_factory=list, max_length=12)
-    skill_ids: list[CatalogId] = Field(default_factory=list, max_length=max(37, len(BUILTIN_SKILLS) + MAX_CUSTOM_SKILLS))
     instructions: Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)] = ''
 
 
@@ -343,29 +353,12 @@ def expert_template(expert_id: str, *, details: bool = False) -> dict:
 class WorkspaceCatalog:
     settings: CollaborationSettings
     experts: dict[str, Expert]
-    skills: dict[str, Skill]
-
-    def enabled_skills(self) -> list[Skill]:
-        return [
-            skill for skill_id in self.settings.skill_ids
-            if (skill := self.skills.get(skill_id)) is not None and not skill.reference_reason
-        ]
 
     def public(self) -> dict:
         return {
             'settings': self.settings.model_dump(),
             'experts': [expert.summary() for expert in self.experts.values()],
-            'skills': [skill.summary() for skill in self.skills.values()],
         }
-
-
-@contextmanager
-def prepare_skills(catalog: WorkspaceCatalog):
-    """Stage enabled skill instructions and their package files."""
-    with TemporaryDirectory(prefix='workspace-skills-') as directory:
-        root = Path(directory)
-        write_skills(root, catalog.enabled_skills())
-        yield root
 
 
 def write_skills(root: Path, skills):
@@ -387,8 +380,8 @@ def write_skills(root: Path, skills):
 
 
 @contextmanager
-def prepare_expert_workspace(catalog: WorkspaceCatalog, expert: Expert):
-    """Stage a private expert configuration alongside the active skill library."""
+def prepare_expert_workspace(expert: Expert):
+    """Stage an expert's configuration and resolved skill packages for one run."""
     workspace = expert.workspace
     with TemporaryDirectory(prefix='expert-workspace-') as directory:
         root = Path(directory)
@@ -400,13 +393,15 @@ def prepare_expert_workspace(catalog: WorkspaceCatalog, expert: Expert):
             agents = config / 'agents'
             agents.mkdir(exist_ok=True)
             (agents / f'{file.id}.md').write_text(file.content, encoding='utf-8')
-        active = {skill.id: skill for skill in catalog.enabled_skills()}
+        active = []
         for file in workspace.skills or []:
+            if not isinstance(file, ExpertSkillFile):
+                raise ValueError('专家技能包尚未解析')
             skill_path = config / 'skills' / file.id / 'SKILL.md'
             skill_path.parent.mkdir(parents=True, exist_ok=True)
             skill_path.write_text(file.content, encoding='utf-8')
             if not file.reference_reason:
-                active[file.id] = file.skill
+                active.append(file.skill)
         enabled = root / 'skills'
-        write_skills(enabled, active.values())
+        write_skills(enabled, active)
         yield config, enabled if active else None
