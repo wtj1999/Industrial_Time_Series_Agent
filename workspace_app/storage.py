@@ -19,11 +19,12 @@ from .catalog import (
 )
 from .model_output import UNPARSED_TOOL_CALL, has_unparsed_tool_call
 from .sandbox_runtime import MAX_FILES
-from .skill_packages import MAX_SKILL_PACKAGE_BYTES, PACKAGE_TOO_LARGE, skill_file_text
+from .skill_packages import HTTP_OPERATIONS_FILE, MAX_SKILL_PACKAGE_BYTES, PACKAGE_TOO_LARGE, skill_file_text
 from .tool_settings import describe_tools
 
 STORAGE_UNAVAILABLE = '工作空间存储暂时无法读写，请稍后重试'
 MARKET_PAGE_SIZE = 24
+BUILTIN_SKILL_SOURCE = 'builtin:'
 PROFILE_SELECT = '''SELECT p.*, m.id AS publication_id FROM expert_profiles p
                     LEFT JOIN published_experts m ON m.expert_id=p.id'''
 ACCOUNT_SKILL_METADATA = '''SELECT s.id,s.name,s.title,s.description,s.source_id,s.updated_at,
@@ -316,7 +317,11 @@ class WorkspaceStore:
     def list_spaces(self, owner: str) -> list[dict]:
         with self.connect() as db:
             return [dict(row) for row in db.execute(
-                'SELECT id,title,created_at,updated_at FROM spaces WHERE owner=? ORDER BY updated_at DESC', (owner,),
+                '''SELECT s.id,s.title,s.created_at,s.updated_at FROM spaces s WHERE s.owner=?
+                   AND (NOT EXISTS (SELECT 1 FROM expert_chats c WHERE c.space_id=s.id AND c.purpose='automation')
+                        OR EXISTS (SELECT 1 FROM runs WHERE space_id=s.id)
+                        OR EXISTS (SELECT 1 FROM files WHERE space_id=s.id))
+                   ORDER BY s.updated_at DESC''', (owner,),
             )]
 
     def create_space(self, owner: str) -> dict:
@@ -347,6 +352,21 @@ class WorkspaceStore:
     def require_space(self, owner: str, space_id: str):
         with self.connect() as db:
             self.owned_space(db, owner, space_id)
+
+    def delete_space(self, owner: str, space_id: str):
+        with self.connect(write=True) as db:
+            self.owned_space(db, owner, space_id)
+            if db.execute("SELECT 1 FROM runs WHERE space_id=? AND status='running'", (space_id,)).fetchone():
+                raise WorkspaceError(409, '任务正在执行，请停止任务或等待完成后再删除')
+            job = db.execute('SELECT id,expert_id,name FROM automation_jobs WHERE space_id=?', (space_id,)).fetchone()
+            if job is not None:
+                if db.execute("SELECT 1 FROM automation_executions WHERE job_id=? AND status='queued'", (job['id'],)).fetchone():
+                    raise WorkspaceError(409, '定时任务正在排队，请等待执行完成后再删除')
+                replacement = self.insert_expert_chat(db, owner, job['expert_id'], job['name'], purpose='automation')
+                db.execute('UPDATE automation_jobs SET space_id=? WHERE id=?', (replacement['id'], job['id']))
+                db.execute('''DELETE FROM automation_executions WHERE job_id=?
+                              AND run_id IN (SELECT id FROM runs WHERE space_id=?)''', (job['id'], space_id))
+            db.execute('DELETE FROM spaces WHERE id=? AND owner=?', (space_id, owner))
 
     @staticmethod
     def _owned_profile(db: sqlite3.Connection, owner: str, expert_id: str) -> sqlite3.Row:
@@ -398,8 +418,9 @@ class WorkspaceStore:
                 if 'package_id' in file:
                     row = self._owned_skill(db, owner, file['package_id'])
                     paths = db.execute('SELECT key FROM json_each(?) ORDER BY key', (row['files'],))
+                    origin = BUILTIN_SKILLS.get(self._builtin_skill_id(row) or '')
                     file.update(title=row['title'], content=row['content'], file_paths=[path['key'] for path in paths],
-                                reference_reason='')
+                                reference_reason=origin.reference_reason if origin else '')
             return profile
 
     def _insert_profile(self, db: sqlite3.Connection, owner: str, definition: ExpertProfileDefinition,
@@ -649,8 +670,16 @@ class WorkspaceStore:
                 self._write_collaboration(db, space_id, settings.model_copy(update={'expert_ids': selected}))
 
     @staticmethod
-    def _stored_skill(row: sqlite3.Row) -> Skill:
-        return Skill(row['name'], row['title'], row['description'], row['content'], custom=True, files=json.loads(row['files']))
+    def _builtin_skill_id(row: sqlite3.Row) -> str | None:
+        source = (row['source_id'] or '') if 'source_id' in row.keys() else ''
+        return source.removeprefix(BUILTIN_SKILL_SOURCE) if source.startswith(BUILTIN_SKILL_SOURCE) else None
+
+    @classmethod
+    def _stored_skill(cls, row: sqlite3.Row) -> Skill:
+        origin = BUILTIN_SKILLS.get(cls._builtin_skill_id(row) or '')
+        operations = origin.original_dir / HTTP_OPERATIONS_FILE if origin and origin.original_dir is not None else None
+        return Skill(row['name'], row['title'], row['description'], row['content'], custom=True, files=json.loads(row['files']),
+                     reference_reason=origin.reference_reason if origin else '', platform_operations=operations)
 
     @staticmethod
     def _owned_skill(db: sqlite3.Connection, owner: str, package_id: str) -> sqlite3.Row:
@@ -710,8 +739,13 @@ class WorkspaceStore:
 
     @classmethod
     def _library_item(cls, row: sqlite3.Row) -> dict:
-        return {**cls._skill_metadata(row), 'package_id': row['id'], 'publication_id': row['publication_id'],
-                'source_id': row['source_id'], 'updated_at': row['updated_at']}
+        builtin_id = cls._builtin_skill_id(row)
+        origin = BUILTIN_SKILLS.get(builtin_id or '')
+        summary = cls._skill_metadata(row)
+        if origin and origin.reference_reason:
+            summary['availability'] = 'reference'
+        return {**summary, 'package_id': row['id'], 'publication_id': row['publication_id'],
+                'builtin_id': builtin_id, 'source_id': None if builtin_id else row['source_id'], 'updated_at': row['updated_at']}
 
     def list_account_skills(self, owner: str) -> list[dict]:
         with self.connect() as db:
@@ -753,11 +787,15 @@ class WorkspaceStore:
         db.execute('''UPDATE account_skills SET title=?,description=?,content=?,files=?,digest=?,updated_at=?
                       WHERE id=?''', (skill.title, skill.description, skill.content, files, digest, timestamp(), package_id))
 
+    @staticmethod
+    def _require_available_skill_name(db: sqlite3.Connection, owner: str, name: str):
+        if db.execute('SELECT 1 FROM account_skills WHERE owner=? AND name=? LIMIT 1', (owner, name)).fetchone():
+            raise WorkspaceError(409, f'「我的技能」中已有 name 为 {name} 的技能，请打开原卡片编辑。')
+
     def save_account_skill(self, owner: str, skill: Skill, package_id: str | None = None, *, keep_files: bool = False) -> dict:
         with self.connect(write=True) as db:
             if package_id is None:
-                if db.execute('SELECT 1 FROM account_skills WHERE owner=? AND name=? LIMIT 1', (owner, skill.id)).fetchone():
-                    raise WorkspaceError(409, f'「我的技能」中已有 name 为 {skill.id} 的技能，请打开原卡片编辑。')
+                self._require_available_skill_name(db, owner, skill.id)
                 self._check_skill_package_size(skill)
                 package_id = self._insert_account_skill(db, owner, skill)
             else:
@@ -767,6 +805,26 @@ class WorkspaceStore:
                 if keep_files:
                     skill = replace(skill, files=json.loads(previous['files']))
                 self._update_account_skill(db, package_id, skill)
+            return self._library_item(db.execute(ACCOUNT_SKILL_METADATA + ' WHERE s.id=?', (package_id,)).fetchone())
+
+    def install_builtin_skill(self, owner: str, skill_id: str) -> dict:
+        original = BUILTIN_SKILLS.get(skill_id)
+        if original is None:
+            raise WorkspaceError(404, '内置技能不存在')
+        source_id = BUILTIN_SKILL_SOURCE + skill_id
+        with self.connect(write=True) as db:
+            existing = db.execute(ACCOUNT_SKILL_METADATA + ' WHERE s.owner=? AND s.source_id=?', (owner, source_id)).fetchone()
+            if existing:
+                return self._library_item(existing)
+            self._require_available_skill_name(db, owner, skill_id)
+            try:
+                copy = original.editable_copy()
+            except OSError as exc:
+                raise WorkspaceError(503, '内置技能包暂时无法读取') from exc
+            except ValueError as exc:
+                raise WorkspaceError(400, str(exc)) from exc
+            self._check_skill_package_size(copy)
+            package_id = self._insert_account_skill(db, owner, copy, source_id=source_id)
             return self._library_item(db.execute(ACCOUNT_SKILL_METADATA + ' WHERE s.id=?', (package_id,)).fetchone())
 
     def save_account_skill_asset(self, owner: str, package_id: str, path: str, data: bytes) -> dict:

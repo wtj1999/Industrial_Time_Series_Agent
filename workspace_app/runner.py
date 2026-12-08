@@ -44,8 +44,8 @@ from .web_access import web_fetch
 
 logger = logging.getLogger(__name__)
 GRAPH_STEP_LIMIT = 180
-TOOL_ROUND_LIMIT = 24
-EXPERT_ROUND_LIMIT = 8
+TOOL_ROUND_LIMIT = 128
+EXPERT_ROUND_LIMIT = 64
 BROWSER_TOOL_ROUND_LIMIT = 256
 SUMMARY_TIMEOUT = 30
 ARTIFACTS_ROOT = '/tmp/deepagents'
@@ -377,6 +377,16 @@ class WorkspaceRunner:
     def stop(self, run_id: str):
         if job := self.active.get(run_id):
             job.stop()
+
+    async def delete_space(self, owner: str, space_id: str):
+        await asyncio.to_thread(self.store.delete_space, owner, space_id)
+        cleanup = [self._discard_sandbox(space_id), self.checkpointer.adelete_thread(space_id)]
+        if browser := self._browsers.pop(space_id, None):
+            browser.cancel_idle()
+            cleanup.append(browser.close())
+        for result in await asyncio.gather(*cleanup, return_exceptions=True):
+            if isinstance(result, Exception):
+                logger.warning('Workspace deletion cleanup failed (%s)', type(result).__name__)
 
     def answer(self, run_id: str, body: QuestionReply):
         job = self.active.get(run_id)

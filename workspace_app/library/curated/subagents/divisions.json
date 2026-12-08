@@ -8,6 +8,9 @@
     },
     "production-bi": {
       "label": "生产 BI"
+    },
+    "time-series": {
+      "label": "时序分析"
     }
   }
 }

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { errorMessage, listSpaces, type SpaceSummary } from './api';
+import { deleteSpace, errorMessage, listSpaces, type SpaceSummary } from './api';
 
 export interface WorkspaceHistory {
   spaces: SpaceSummary[] | null;
   loading: boolean;
   error: string;
   refresh: () => Promise<void>;
+  remove: (spaceId: string) => Promise<void>;
 }
 
 export function useWorkspaceHistory(): WorkspaceHistory {
@@ -33,10 +34,16 @@ export function useWorkspaceHistory(): WorkspaceHistory {
     }
   }, []);
 
+  const remove = useCallback(async (spaceId: string) => {
+    await deleteSpace(spaceId);
+    setSpaces(current => current?.filter(space => space.id !== spaceId) ?? null);
+    void refresh();
+  }, [refresh]);
+
   useEffect(() => {
     void refresh();
     return () => request.current?.abort();
   }, [refresh]);
 
-  return { spaces, loading, error, refresh };
+  return { spaces, loading, error, refresh, remove };
 }

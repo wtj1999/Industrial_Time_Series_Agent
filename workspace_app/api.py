@@ -315,6 +315,12 @@ def space(space_id: str, request: Request, owner: Owner):
     return request.app.state.store.get_space(owner, space_id)
 
 
+@app.delete(PREFIX + '/{space_id}', status_code=204)
+async def delete_space(space_id: str, request: Request, owner: Owner):
+    await request.app.state.runner.delete_space(owner, space_id)
+    return Response(status_code=204)
+
+
 @app.get(PREFIX + '/{space_id}/collaboration')
 def collaboration(space_id: str, request: Request, owner: Owner):
     return request.app.state.store.get_collaboration(owner, space_id)
@@ -420,6 +426,11 @@ def builtin_skill_detail(skill_id: str, _owner: Owner):
 @app.get(SKILL_PREFIX + '/builtin/{skill_id}/package')
 def download_builtin_skill(skill_id: str, _owner: Owner):
     return skill_archive(builtin_skill(skill_id))
+
+
+@app.post(SKILL_PREFIX + '/builtin/{skill_id}/install', status_code=201)
+def install_builtin_skill(skill_id: str, request: Request, owner: Owner):
+    return request.app.state.store.install_builtin_skill(owner, skill_id)
 
 
 @app.get(SKILL_PREFIX + '/market')

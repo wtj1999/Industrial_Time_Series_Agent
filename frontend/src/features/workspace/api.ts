@@ -115,6 +115,7 @@ export interface WorkspaceSkillDetail extends WorkspaceSkill {
 export interface WorkspaceAccountSkill extends WorkspaceSkill {
   package_id: string;
   publication_id: string | null;
+  builtin_id: string | null;
   source_id: string | null;
   updated_at: string;
 }
@@ -254,6 +255,7 @@ export const listAutomationRuns = (id: string, offset: number, signal?: AbortSig
 export const workspaceUrl = (id: string) => `/workspace/${encodeURIComponent(id)}`;
 export const listSpaces = (signal?: AbortSignal) => json<SpaceSummary[]>(SPACES, { signal });
 export const createSpace = () => json<SpaceSummary>(SPACES, { method: 'POST' });
+export const deleteSpace = (id: string) => request(spacePath(id), { method: 'DELETE' });
 export const readSpace = (id: string, signal?: AbortSignal) => json<WorkspaceDetail>(spacePath(id), { signal });
 export const readCollaboration = (id: string, signal?: AbortSignal) =>
   json<WorkspaceCollaboration>(`${spacePath(id)}/collaboration`, { signal });
@@ -345,6 +347,8 @@ export const listMarketSkills = (query: string, offset: number, signal?: AbortSi
   json<{ items: WorkspaceMarketSkill[]; has_more: boolean }>(
     `${SKILLS}/market?${new URLSearchParams({ q: query, offset: String(offset) })}`, { signal },
   );
+export const installBuiltinSkill = (id: string) =>
+  json<WorkspaceAccountSkill>(`${skillPath({ scope: 'builtin', id })}/install`, { method: 'POST' });
 export const installMarketSkill = (id: string) =>
   json<WorkspaceAccountSkill>(`${skillPath({ scope: 'market', id })}/install`, { method: 'POST' });
 export const startRun = (id: string, query: string, attachments: string[] = []) => json<WorkspaceRun>(`${spacePath(id)}/runs`, {

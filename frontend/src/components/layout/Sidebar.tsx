@@ -16,19 +16,20 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSession } from '@/context/SessionContext';
 import { PlatformBrand } from './PlatformBrand';
 import { AccountMenu } from '@/components/auth/AccountMenu';
 import { AssetArtwork } from '@/components/ui/AssetCards';
+import { Button } from '@/components/ui/Button';
 import { AnnouncementCenter } from '@/components/announcements/AnnouncementCenter';
 import './Sidebar.css';
 import { cn } from '@/utils/cn';
 import { formatRelative } from '@/utils/format';
 import type { SessionSummary } from '@/types';
 import { biConversationUrl } from '@/services/biSessions';
-import { workspaceUrl } from '@/features/workspace/api';
+import { errorMessage, workspaceUrl, type SpaceSummary } from '@/features/workspace/api';
 import type { WorkspaceHistory } from '@/features/workspace/useWorkspaceHistory';
 
 interface ExamplePrompt {
@@ -114,8 +115,12 @@ export function Sidebar({
   onPickExample: (prompt: string) => void;
   onOpenProfile: () => void;
 }) {
-  const { pathname, search } = useLocation();
+  const location = useLocation();
+  const { pathname, search } = location;
   const navigate = useNavigate();
+  const [spaceToDelete, setSpaceToDelete] = useState<SpaceSummary | null>(null);
+  const currentLocation = useRef(location);
+  useEffect(() => { currentLocation.current = location; }, [location]);
   const {
     streaming,
     sessions,
@@ -148,6 +153,14 @@ export function Sidebar({
       navigate(session.source === 'bi' && session.app_id ? biConversationUrl(session.app_id, undefined, session.factory_id, session.tenant_id) : '/chat', { replace: true });
     }
     void removeSession(session.session_id, session.source);
+  };
+
+  const handleDeleteSpace = async (spaceId: string) => {
+    await workspaceHistory.remove(spaceId);
+    setSpaceToDelete(null);
+    if (currentLocation.current.pathname === workspaceUrl(spaceId)) {
+      navigate(`/workspace${currentLocation.current.search}`, { replace: true });
+    }
   };
 
   return (
@@ -211,8 +224,14 @@ export function Sidebar({
           loading={workspaceHistory.loading} error={workspaceHistory.error} onRefresh={workspaceHistory.refresh}
           renderItem={space => {
             const path = workspaceUrl(space.id);
-            return <HistoryCard key={space.id} icon={FolderOpen} title={space.title || '未命名空间'}
-              detail={formatRelative(space.updated_at)} active={pathname === path} onOpen={() => navigate(path)} />;
+            const title = space.title || '未命名空间';
+            return <HistoryCard key={space.id} icon={FolderOpen} title={title}
+              detail={formatRelative(space.updated_at)} active={pathname === path} onOpen={() => navigate(path)}>
+              <button type="button" onClick={() => setSpaceToDelete(space)}
+                title="删除工作" aria-label={`删除工作：${title}`} className="sidebar-icon-button sidebar-delete">
+                <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </HistoryCard>;
           }}
         />
 
@@ -230,8 +249,53 @@ export function Sidebar({
       <div className="sidebar-bottom">
         <AccountMenu onOpenProfile={onOpenProfile} />
       </div>
+      {spaceToDelete && <DeleteWorkspaceDialog title={spaceToDelete.title || '未命名空间'}
+        onClose={() => setSpaceToDelete(null)} onDelete={() => handleDeleteSpace(spaceToDelete.id)} />}
     </aside>
   );
+}
+
+function DeleteWorkspaceDialog({ title, onClose, onDelete }: {
+  title: string;
+  onClose: () => void;
+  onDelete: () => Promise<void>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+
+  const confirmDelete = async () => {
+    setDeleting(true);
+    setError('');
+    try {
+      await onDelete();
+    } catch (err) {
+      setError(errorMessage(err));
+      setDeleting(false);
+    }
+  };
+
+  return <dialog ref={dialog} role="alertdialog" aria-labelledby={titleId} aria-describedby={descriptionId}
+    onCancel={event => { event.preventDefault(); if (!deleting) onClose(); }}
+    className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-steel-200 bg-white p-5 text-steel-900 shadow-xl backdrop:bg-steel-900/45">
+    <h2 id={titleId} className="text-base font-semibold">删除历史工作</h2>
+    <p id={descriptionId} className="mt-2 break-words text-sm leading-6 text-steel-700">
+      删除「{title}」会一并删除其中的对话、上传文件和任务产物。
+    </p>
+    {error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}
+    <div className="mt-5 flex justify-end gap-2">
+      <Button type="button" size="sm" variant="secondary" autoFocus disabled={deleting} onClick={onClose}>取消</Button>
+      <Button type="button" size="sm" variant="danger" loading={deleting} onClick={() => void confirmDelete()}>删除</Button>
+    </div>
+  </dialog>;
 }
 
 const RECENT_HISTORY_COUNT = 3;

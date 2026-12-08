@@ -82,16 +82,30 @@ EXPOSE 8020
 CMD ["uvicorn", "workspace_app.api:app", "--host", "0.0.0.0", "--port", "8020", "--workers", "1"]
 
 
+FROM node:24-bookworm-slim AS workspace-sandbox-js
+
+WORKDIR /opt/workspace-js
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+COPY docker/workspace-sandbox/package.json docker/workspace-sandbox/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund --registry "${NPM_REGISTRY}"
+
+
 FROM python:3.12-slim AS workspace-sandbox
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
-ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1 \
+    && apt-get install -y --no-install-recommends libgomp1 libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
+COPY docker/workspace-sandbox/requirements.txt /opt/workspace-sandbox-requirements.txt
 RUN pip install --timeout 60 --index-url "${PIP_INDEX_URL}" \
-    'numpy>=1.26,<3' 'pandas>=2.2,<3' 'scipy>=1.13,<2' 'scikit-learn>=1.5,<2' \
-    'matplotlib>=3.9,<4' 'openpyxl>=3.1,<4' 'pyarrow>=17,<24'
+    -r /opt/workspace-sandbox-requirements.txt
+
+COPY --from=workspace-sandbox-js /usr/local/bin/node /usr/local/bin/node
+COPY --from=workspace-sandbox-js /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+# Let scripts in /workspace resolve the preinstalled packages as ancestor modules.
+COPY --from=workspace-sandbox-js /opt/workspace-js/node_modules /node_modules
+ENV PATH="/node_modules/.bin:${PATH}"
 
 # Matplotlib discovers the Debian font under /usr/share/fonts in the offline sandbox.
 ADD --checksum=sha256:cfed2c29164ff2f133e40ed2046610b172b8618d174840936ac4ec9b6fd668e7 \
@@ -102,7 +116,9 @@ RUN dpkg-deb -x /tmp/workspace-cjk.deb / \
 ENV MATPLOTLIBRC=/opt/workspace-matplotlibrc
 
 COPY workspace_app/sandbox_runtime.py /opt/workspace_runtime.py
-RUN install -d -m 0700 -o 10001 -g 10001 /workspace
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && install -d -m 0700 -o 10001 -g 10001 /workspace
 USER 10001:10001
 CMD ["true"]
 

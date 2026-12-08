@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Download, FileText } from 'lucide-react';
 import { Markdown } from '@/components/chat/Markdown';
 import { Button } from '@/components/ui/Button';
@@ -6,10 +6,13 @@ import { Spinner } from '@/components/ui/Spinner';
 import { downloadSkillPackage, errorMessage, readSkill, type WorkspaceSkill, type WorkspaceSkillDetail as SkillDetail, type WorkspaceSkillLocation } from './api';
 import { WorkspaceResourceDrawer } from './WorkspaceResourceDrawer';
 
-export function WorkspaceSkillDetail({ location, skill, onClose }: {
+export function WorkspaceSkillDetail({ location, skill, onClose, action, actionError, busy }: {
   location: WorkspaceSkillLocation;
   skill: WorkspaceSkill;
   onClose: () => void;
+  action?: ReactNode;
+  actionError?: string;
+  busy?: boolean;
 }) {
   const [detail, setDetail] = useState<SkillDetail | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -42,14 +45,17 @@ export function WorkspaceSkillDetail({ location, skill, onClose }: {
   };
 
   return (
-    <WorkspaceResourceDrawer title={skill.title} subtitle={`${skill.category} · ${skill.id}`} onClose={onClose}
-      footer={skill.has_original ? <Button type="button" size="sm" variant="secondary" loading={downloading} onClick={() => void download()}>
-        <Download size={15} aria-hidden="true" /> {skill.source === 'octop' ? '下载 Octop 原包' : '下载技能包'}
-      </Button> : undefined}>
+    <WorkspaceResourceDrawer title={skill.title} subtitle={`${skill.category} · ${skill.id}`} onClose={onClose} busy={busy}
+      footer={(skill.has_original || action) && <>
+        {skill.has_original && <Button type="button" size="sm" variant="secondary" disabled={busy} loading={downloading} onClick={() => void download()}>
+          <Download size={15} aria-hidden="true" /> {skill.source === 'octop' ? '下载 Octop 原包' : '下载技能包'}
+        </Button>}
+        {action}
+      </>}>
       <div className="space-y-4">
-        {error && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-          <p>{error}</p>
-          {!detail && <Button type="button" size="sm" variant="secondary" className="mt-2" onClick={() => setAttempt(value => value + 1)}>重试</Button>}
+        {(actionError || error) && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+          <p>{actionError || error}</p>
+          {!detail && error && <Button type="button" size="sm" variant="secondary" className="mt-2" onClick={() => setAttempt(value => value + 1)}>重试</Button>}
         </div>}
         {detail ? (
           <>

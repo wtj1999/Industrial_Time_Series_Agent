@@ -1,7 +1,7 @@
 """Expert, skill and subagent manifests for a workspace."""
 
 import json
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -14,9 +14,9 @@ from typing import Annotated, Literal
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import yaml
-from pydantic import BaseModel, Discriminator, Field, StringConstraints, Tag, TypeAdapter, ValidationError, computed_field, model_validator
+from pydantic import BaseModel, Discriminator, Field, PrivateAttr, StringConstraints, Tag, TypeAdapter, ValidationError, computed_field, model_validator
 
-from .skill_packages import SkillAssets
+from .skill_packages import HTTP_OPERATIONS_FILE, SkillAssets, validate_skill_assets
 from .tool_settings import DisabledTools
 
 LIBRARY = Path(__file__).resolve().parent / 'library'
@@ -68,6 +68,7 @@ class Skill:
     reference_reason: str = ''
     source: Literal['workspace', 'octop'] = 'workspace'
     files: dict[str, str] = field(default_factory=dict)
+    platform_operations: Path | None = None
 
     @property
     def has_package(self) -> bool:
@@ -106,6 +107,14 @@ class Skill:
         root = self.original_dir.resolve()
         return sorted(path for path in root.rglob('*')
                       if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root))
+
+    def editable_copy(self) -> 'Skill':
+        files = {}
+        for path in self.package_files():
+            name = path.relative_to(self.original_dir).as_posix()
+            if name.casefold() not in ('skill.md', HTTP_OPERATIONS_FILE):
+                files[name] = b64encode(path.read_bytes()).decode('ascii')
+        return replace(self, custom=True, original_dir=None, files=validate_skill_assets(files))
 
     def original_archive(self) -> bytes:
         if not self.has_package:
@@ -178,9 +187,10 @@ class ExpertSkillFile(BaseModel):
     content: Annotated[str, StringConstraints(min_length=1)]
     custom: bool = False
     files: SkillAssets = Field(default_factory=dict)
+    _resolved_skill: Skill | None = PrivateAttr(default=None)
 
     @cached_property
-    def skill(self) -> Skill:
+    def _parsed_skill(self) -> Skill:
         parsed = replace(parse_skill(self.content, custom=True), files=self.files)
         if self.custom or self.files:
             return parsed
@@ -188,6 +198,10 @@ class ExpertSkillFile(BaseModel):
         if source is None:
             return parsed
         return replace(parsed, original_dir=source.original_dir, reference_reason=source.reference_reason)
+
+    @property
+    def skill(self) -> Skill:
+        return self._resolved_skill or self._parsed_skill
 
     @model_validator(mode='after')
     def validate_name(self):
@@ -211,7 +225,11 @@ class ExpertSkillFile(BaseModel):
         _, instructions = read_manifest(skill.content)
         header = yaml.safe_dump({'name': skill.id, 'title': skill.title[:80], 'description': skill.description[:512]},
                                 allow_unicode=True)
-        return cls(id=skill.id, content=f'---\n{header}---\n\n{instructions}\n', custom=skill.custom, files=skill.files)
+        file = cls(id=skill.id, content=f'---\n{header}---\n\n{instructions}\n', custom=skill.custom, files=skill.files)
+        if skill.custom and (skill.platform_operations is not None or skill.reference_reason):
+            file._resolved_skill = replace(file._parsed_skill, platform_operations=skill.platform_operations,
+                                           reference_reason=skill.reference_reason)
+        return file
 
 
 class ExpertSkillReference(BaseModel):
@@ -377,6 +395,9 @@ def write_skills(root: Path, skills):
                     target = folder / relative
                     target.parent.mkdir(parents=True, exist_ok=True)
                     copyfile(source, target)
+        operations = skill.platform_operations
+        if operations is not None and operations.is_file() and not operations.is_symlink():
+            copyfile(operations, folder / HTTP_OPERATIONS_FILE)
 
 
 @contextmanager

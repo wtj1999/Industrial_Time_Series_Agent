@@ -68,7 +68,7 @@ export function WorkspaceExpertResourcePicker({ kind, selected, onPick, onClose 
       if (item.package_id) {
         const skill = await readAccountSkill(item.package_id, controller.signal);
         file = { id: skill.id, package_id: item.package_id, title: skill.title, content: skill.content,
-          reference_reason: '', file_paths: skill.files.filter(path => path !== 'SKILL.md') };
+          reference_reason: skill.reference_reason, file_paths: skill.files.filter(path => path !== 'SKILL.md') };
       } else if (skills) file = await readExpertSkill(item.id, controller.signal);
       else file = await readExpertSubagent(item.id, controller.signal);
       if (!controller.signal.aborted) onPick(file);

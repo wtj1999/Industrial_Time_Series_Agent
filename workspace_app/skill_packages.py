@@ -11,11 +11,14 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 from pydantic import AfterValidator
 
-from .sandbox_runtime import MAX_FILES, MIB, valid_path
+from .sandbox_runtime import MIB, valid_path
 
+MAX_SKILL_PACKAGE_FILES = 512
 MAX_SKILL_PACKAGE_BYTES = 8 * MIB
-MAX_ENCODED_BYTES = 4 * ((MAX_SKILL_PACKAGE_BYTES + 2) // 3 + MAX_FILES)
-MAX_SKILL_UPLOAD_BYTES = MAX_ENCODED_BYTES + MAX_FILES * 1024
+MAX_ENCODED_BYTES = 4 * ((MAX_SKILL_PACKAGE_BYTES + 2) // 3 + MAX_SKILL_PACKAGE_FILES)
+MAX_SKILL_UPLOAD_BYTES = MAX_ENCODED_BYTES + MAX_SKILL_PACKAGE_FILES * 1024
+HTTP_OPERATIONS_FILE = 'http_operations.json'
+TOO_MANY_FILES = f'技能包最多包含 {MAX_SKILL_PACKAGE_FILES} 个文件'
 PACKAGE_TOO_LARGE = '技能包大小不能超过 8 MB'
 
 
@@ -45,8 +48,8 @@ def _validate_paths(files: dict):
 
 
 def _decode_files(files: dict[str, str]) -> dict[str, bytes]:
-    if len(files) > MAX_FILES:
-        raise ValueError(f'技能包最多包含 {MAX_FILES} 个文件')
+    if len(files) > MAX_SKILL_PACKAGE_FILES:
+        raise ValueError(TOO_MANY_FILES)
     if sum(len(data) for data in files.values()) > MAX_ENCODED_BYTES:
         raise ValueError(PACKAGE_TOO_LARGE)
     try:
@@ -59,24 +62,24 @@ def _decode_files(files: dict[str, str]) -> dict[str, bytes]:
 
 
 def _validate_asset_paths(files: dict):
-    if len(files) >= MAX_FILES:
-        raise ValueError(f'技能包最多包含 {MAX_FILES} 个文件')
+    if len(files) >= MAX_SKILL_PACKAGE_FILES:
+        raise ValueError(TOO_MANY_FILES)
     _validate_paths(files)
     for path in files:
         root_name = path.partition('/')[0].casefold()
         if root_name == 'skill.md':
             raise ValueError('技能包的 SKILL.md 需作为主文件上传')
-        if root_name == 'http_operations.json':
+        if root_name == HTTP_OPERATIONS_FILE:
             raise ValueError('自定义技能包不能声明平台 HTTP 连接')
 
 
-def _validate_assets(files: dict[str, str]) -> dict[str, str]:
+def validate_skill_assets(files: dict[str, str]) -> dict[str, str]:
     _validate_asset_paths(files)
     _decode_files(files)
     return files
 
 
-SkillAssets = Annotated[dict[str, str], AfterValidator(_validate_assets)]
+SkillAssets = Annotated[dict[str, str], AfterValidator(validate_skill_assets)]
 
 
 def _read_zip(raw: bytes) -> dict[str, bytes]:
@@ -92,8 +95,8 @@ def _read_zip(raw: bytes) -> dict[str, bytes]:
                 path = entry.orig_filename
                 if path in files:
                     raise ValueError('技能包内文件名重复')
-                if len(files) >= MAX_FILES:
-                    raise ValueError(f'技能包最多包含 {MAX_FILES} 个文件')
+                if len(files) >= MAX_SKILL_PACKAGE_FILES:
+                    raise ValueError(TOO_MANY_FILES)
                 file_type = stat.S_IFMT(entry.external_attr >> 16)
                 if file_type not in (0, stat.S_IFREG) or entry.flag_bits & 1:
                     raise ValueError('技能包只支持普通文件及未加密的 ZIP')

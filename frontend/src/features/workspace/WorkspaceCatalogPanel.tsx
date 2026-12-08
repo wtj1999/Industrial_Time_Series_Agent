@@ -156,17 +156,19 @@ function EnableButton({ title, enabled, disabled, onClick }: {
     aria-label={`${action} ${title}`} disabled={disabled} onClick={onClick}>{action}</Button>;
 }
 
-export function ResourceCard({ icon: Icon, title, metadata, description, enabled, reference, children }: {
+export function ResourceCard({ icon: Icon, title, metadata, description, enabled, reference, highlighted, children }: {
   icon: typeof Bot;
   title: string;
   metadata: string;
   description: string;
   enabled?: boolean;
   reference?: boolean;
+  highlighted?: boolean;
   children: ReactNode;
 }) {
   return (
-    <li className="flex min-w-0 flex-col rounded-xl border border-steel-200 bg-white transition-colors hover:border-brand-200">
+    <li data-highlighted={highlighted || undefined}
+      className={`flex min-w-0 flex-col rounded-xl border bg-white transition-colors ${highlighted ? 'border-brand-300 ring-1 ring-brand-200' : 'border-steel-200 hover:border-brand-200'}`}>
       <div className="flex flex-1 flex-col gap-2 px-3.5 py-3.5">
         <div className="flex items-start gap-2.5">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-600">

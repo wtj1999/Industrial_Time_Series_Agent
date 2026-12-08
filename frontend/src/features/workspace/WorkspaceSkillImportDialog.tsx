@@ -6,7 +6,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { errorMessage, saveSkill, saveSkillPackage, type WorkspaceAccountSkill } from './api';
 
 const MAX_PACKAGE_BYTES = 8 * 1024 * 1024;
-const MAX_PACKAGE_FILES = 256;
+const MAX_PACKAGE_FILES = 512;
 interface SelectedFile { path: string; file: File }
 
 async function* droppedFiles(entries: FileSystemEntry[]): AsyncGenerator<SelectedFile> {
@@ -129,7 +129,7 @@ export function WorkspaceSkillImportDialog({ onImported, onClose }: {
       <div id={helpId} className="space-y-1.5 text-xs text-steel-600">
         <h4 className="font-semibold text-steel-900">文件要求</h4>
         <ul className="list-disc space-y-1 pl-4">
-          <li>文件夹或 ZIP 内需包含一份 SKILL.md，技能包大小不超过 8 MB。</li>
+          <li>文件夹或 ZIP 内需包含一份 SKILL.md，最多 {MAX_PACKAGE_FILES} 个文件，总大小不超过 8 MB。</li>
           <li>Markdown 需包含 YAML 格式的技能名称和描述，以及技能正文。</li>
           <li>导入新技能时，同一账号内的 name 不能重复。</li>
         </ul>
