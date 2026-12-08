@@ -1,0 +1,29 @@
+# Data analysis and time series
+numpy>=1.26,<3
+pandas>=2.2,<3
+scipy>=1.13,<2
+scikit-learn>=1.5,<2
+statsmodels>=0.14,<1
+ruptures>=1.1.9,<2
+pyarrow>=17,<24
+
+# Charts, images and 3D geometry
+matplotlib>=3.9,<4
+seaborn>=0.13,<1
+plotly>=5.24,<7
+Pillow>=10.4,<13
+scikit-image>=0.24,<1
+tifffile>=2024.9.20
+imagecodecs>=2024.9.22
+trimesh>=4.4,<5
+meshio>=5.3,<6
+
+# Documents and external data
+openpyxl>=3.1,<4
+XlsxWriter>=3.2,<4
+pypdf>=5,<7
+pdfplumber>=0.11,<1
+python-docx>=1.1,<2
+python-pptx>=1.0,<2
+requests>=2.32,<3
+PyMySQL>=1.1,<2
