@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Bell, CheckCheck, ChevronDown, Megaphone, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { API_BASE } from '@/services/api';
+import { getAuthHeaders, handleUnauthorized } from '@/utils/user';
 import { ANNOUNCEMENT_CATEGORIES, ANNOUNCEMENT_TARGET_LABELS, announcementDate, parseAnnouncements, recentAnnouncements, type Announcement } from './feed';
 import './AnnouncementCenter.css';
 
@@ -13,7 +15,19 @@ function readIds(key: string): string[] {
   } catch { return []; }
 }
 
-const AnnouncementContext = createContext<{ items: Announcement[]; unread: number; busy: boolean; error: boolean; open: boolean; show: (id?: string) => void } | null>(null);
+const AnnouncementContext = createContext<{
+  items: Announcement[];
+  unread: number;
+  busy: boolean;
+  error: boolean;
+  open: boolean;
+  show: (id?: string) => void;
+  reload: () => void;
+} | null>(null);
+
+export function useRefreshAnnouncements() {
+  return useContext(AnnouncementContext)?.reload;
+}
 
 export function AnnouncementProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -39,7 +53,8 @@ function AnnouncementHub({ storageKey, children }: { storageKey: string; childre
       setBusy(true);
       const timeout = window.setTimeout(() => request.abort(), 10000);
       try {
-        const response = await fetch(`${import.meta.env.BASE_URL}announcements.json`, { cache: 'no-store', signal: request.signal });
+        const response = await fetch(`${API_BASE}/api/announcements`, { headers: getAuthHeaders(), cache: 'no-store', signal: request.signal });
+        if (active && controller === request) handleUnauthorized(response);
         if (!response.ok) throw new Error('公告加载失败');
         const next = parseAnnouncements(await response.json());
         if (active && controller === request) { setItems(next); setError(false); }
@@ -65,10 +80,11 @@ function AnnouncementHub({ storageKey, children }: { storageKey: string; childre
   });
   const recent = recentAnnouncements(items, now);
   const unread = recent.filter(item => !read.includes(item.id)).length;
-  const show = (id?: string) => { setInitialId(id); if (id) markRead([id]); setOpen(true); if (error && !busy) setRefresh(value => value + 1); };
-  return <AnnouncementContext.Provider value={{ items: recent, unread, busy, error, open, show }}>
+  const reload = () => setRefresh(value => value + 1);
+  const show = (id?: string) => { setInitialId(id); if (id) markRead([id]); setOpen(true); if (error && !busy) reload(); };
+  return <AnnouncementContext.Provider value={{ items: recent, unread, busy, error, open, show, reload }}>
     {children}
-    {open && <AnnouncementDrawer initialId={initialId} items={recent} read={read} busy={busy} error={error} onRead={markRead} onRefresh={() => setRefresh(value => value + 1)} onClose={() => setOpen(false)} />}
+    {open && <AnnouncementDrawer initialId={initialId} items={recent} read={read} busy={busy} error={error} onRead={markRead} onRefresh={reload} onClose={() => setOpen(false)} />}
   </AnnouncementContext.Provider>;
 }
 

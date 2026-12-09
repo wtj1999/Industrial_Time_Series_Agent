@@ -67,8 +67,12 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def database_path() -> Path:
+    return Path(os.getenv('AUTH_DB_PATH', str(Path(__file__).with_name('auth.sqlite3'))))
+
+
 def _connect() -> sqlite3.Connection:
-    path = Path(os.getenv('AUTH_DB_PATH', str(Path(__file__).with_name('auth.sqlite3'))))
+    path = database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=20)
     db.row_factory = sqlite3.Row
@@ -244,10 +248,19 @@ def _verify_code(db, email: str, purpose: str, code: str, owner: str = ''):
         raise AuthError('验证码错误或已失效，请重新获取')
 
 
+def _insert_user(db, username: str, password: str, email: str | None) -> sqlite3.Row:
+    salt = secrets.token_hex(16)
+    user_id = 'user_' + secrets.token_hex(16)
+    db.execute('INSERT INTO users VALUES (?,?,?,?,?,?,?,?)', (user_id, username, username.lower(), email, salt, password_hash(password, salt), ITERATIONS, str(time.time())))
+    return db.execute('SELECT * FROM users WHERE user_id=?', (user_id,)).fetchone()
+
+
 def register(username: str, password: str, email: str, code: str, ip: str) -> dict:
     username = username.strip()
     if not USERNAME_RE.fullmatch(username) or len(username.encode()) > 32:
         raise AuthError('用户名需为 2–32 个字符且不超过 32 字节，支持中文、字母、数字、下划线、点和短横线')
+    if username.lower() == 'admin':
+        raise AuthError('该用户名为管理员账号保留')
     validate_registration_password(password)
     email = normalize_email(email)
     with transaction() as db:
@@ -255,11 +268,9 @@ def register(username: str, password: str, email: str, code: str, ip: str) -> di
         if db.execute('SELECT 1 FROM users WHERE username_key=? OR email=?', (username.lower(), email)).fetchone():
             raise AuthError('用户名或邮箱已被使用')
         _verify_code(db, email, 'register', code)
-        salt = secrets.token_hex(16)
-        user_id = 'user_' + secrets.token_hex(16)
-        db.execute('INSERT INTO users VALUES (?,?,?,?,?,?,?,?)', (user_id, username, username.lower(), email, salt, password_hash(password, salt), ITERATIONS, str(time.time())))
+        user = _insert_user(db, username, password, email)
         db.execute("DELETE FROM challenges WHERE email=? AND purpose='register'", (email,))
-        return _new_session(db, db.execute('SELECT * FROM users WHERE user_id=?', (user_id,)).fetchone())
+        return _new_session(db, user)
 
 
 def reset_password(email: str, code: str, password: str, ip: str):

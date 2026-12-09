@@ -19,6 +19,8 @@ from fastapi.responses import JSONResponse
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from pydantic import BaseModel, Field, StringConstraints
 
+from agent_app.admin.workspace import workspace_router
+
 from .automation_schedule import AutomationCreate, AutomationPatch
 from .automations import AutomationDispatcher
 from .catalog import (
@@ -106,6 +108,7 @@ async def require_owner(request: Request, authorization: Annotated[str, Header()
             user_id = identity.get('user_id')
             if isinstance(user_id, str) and 0 < len(user_id) <= 96:
                 username = identity.get('username')
+                request.state.workspace_account_username = username
                 request.state.workspace_username = username.strip()[:80] if isinstance(username, str) else ''
                 return user_id
     except (httpx.HTTPError, ValueError):
@@ -115,6 +118,7 @@ async def require_owner(request: Request, authorization: Annotated[str, Header()
 
 Owner = Annotated[str, Depends(require_owner)]
 FilePath = Annotated[str, Query(min_length=1, max_length=512)]
+app.include_router(workspace_router(require_owner))
 
 
 class RunRequest(BaseModel):

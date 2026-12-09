@@ -231,6 +231,35 @@
   overflow-wrap: anywhere;
 }
 
+.account-profile-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+}
+
+.account-profile-admin {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  color: #2448b9;
+  background: #dfeaff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.account-profile-admin:hover {
+  background: #d2e1ff;
+}
+
+.account-profile-admin:focus-visible {
+  outline: 2px solid #3366ff;
+  outline-offset: 2px;
+}
+
 .account-profile-details {
   margin: 8px 0 0;
 }

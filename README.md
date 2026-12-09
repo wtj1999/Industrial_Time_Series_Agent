@@ -286,7 +286,9 @@ TIMEOUT=600
 MAX_FILE_SIZE_MB=100
 ```
 
-邮箱注册、找回密码和绑定邮箱需要 SMTP，按 [账户与邮件配置说明](agent_app/auth/README.md) 将 [auth.env.example](agent_app/auth.env.example) 中的设置补入该文件。未配置 SMTP 时不能正常申请验证码，已有账户仍可登录。
+邮箱注册、找回密码、绑定邮箱和管理员通知共用 SMTP。将示例中的设置补入该文件。 [账户与邮件配置说明](agent_app/auth/README.md) · [auth.env.example](agent_app/auth.env.example)
+
+`admin` 账号可从个人资料打开管理员空间，查看平台和市场运营数据并发送邮件通知。 [创建管理员与使用指南](agent_app/admin/README.md)
 
 业务服务配置放在 `bi_app/.env`，按所需能力填写：
 
@@ -386,8 +388,8 @@ Dockerfile 还提供最终 `frontend` 构建阶段，使用 Nginx 托管静态�
 | `MODEL_NAME` / `BASE_URL` / `API_KEY` | 主 Agent 的模型服务，显式配置自己的服务与密钥 |
 | `TEMPERATURE` / `TIMEOUT` | 主模型温度与超时，默认 0.7 / 600 秒 |
 | `MAX_FILE_SIZE_MB` | 文件接入默认上限 100 MB；部分专用接口另有固定上限 |
-| `SMTP_*` | 邮箱验证码发送，配置在主服务环境 |
-| `AUTH_DB_PATH` | 账户 SQLite 路径，默认 `agent_app/auth/auth.sqlite3` |
+| `SMTP_*` | 邮箱验证码和管理员通知的发信配置，位于主服务环境 |
+| `AUTH_DB_PATH` | 账户、会话和管理员邮件队列的 SQLite 路径，默认 `agent_app/auth/auth.sqlite3` |
 | `AUTH_SERVICE_URL` | BI 和 Workspace 用于校验 token 的主服务地址 |
 | `BI_REMOTE_QUERY_URL` | 四类 BI 的上游服务地址 |
 | `CONTROL_PLAN_QUERY_URL` | 工艺参数上游服务地址 |

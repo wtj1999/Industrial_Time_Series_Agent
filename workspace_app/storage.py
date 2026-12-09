@@ -147,7 +147,7 @@ class WorkspaceStore:
                 CREATE TABLE IF NOT EXISTS published_experts (
                     id TEXT PRIMARY KEY, expert_id TEXT NOT NULL UNIQUE REFERENCES expert_profiles(id),
                     title TEXT NOT NULL, description TEXT NOT NULL, definition TEXT NOT NULL,
-                    publisher TEXT NOT NULL, updated_at TEXT NOT NULL
+                    publisher TEXT NOT NULL, updated_at TEXT NOT NULL, published_at TEXT
                 );
                 CREATE INDEX IF NOT EXISTS recent_publications ON published_experts(updated_at DESC, id);
                 CREATE TABLE IF NOT EXISTS account_skills (
@@ -160,7 +160,7 @@ class WorkspaceStore:
                 CREATE TABLE IF NOT EXISTS published_skills (
                     id TEXT PRIMARY KEY, library_id TEXT NOT NULL UNIQUE REFERENCES account_skills(id) ON DELETE CASCADE,
                     name TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, content TEXT NOT NULL,
-                    files TEXT NOT NULL, publisher TEXT NOT NULL, updated_at TEXT NOT NULL
+                    files TEXT NOT NULL, publisher TEXT NOT NULL, updated_at TEXT NOT NULL, published_at TEXT
                 );
                 CREATE INDEX IF NOT EXISTS recent_skill_publications ON published_skills(updated_at DESC, id);
                 CREATE TABLE IF NOT EXISTS workspace_migrations (name TEXT PRIMARY KEY);
@@ -191,6 +191,10 @@ class WorkspaceStore:
                 db.execute("ALTER TABLE space_skills ADD COLUMN files TEXT NOT NULL DEFAULT '{}'")
             if not any(column['name'] == 'purpose' for column in db.execute('PRAGMA table_info(expert_chats)')):
                 db.execute("ALTER TABLE expert_chats ADD COLUMN purpose TEXT NOT NULL DEFAULT 'chat'")
+            if not any(column['name'] == 'published_at' for column in db.execute('PRAGMA table_info(published_experts)')):
+                db.execute('ALTER TABLE published_experts ADD COLUMN published_at TEXT')
+            if not any(column['name'] == 'published_at' for column in db.execute('PRAGMA table_info(published_skills)')):
+                db.execute('ALTER TABLE published_skills ADD COLUMN published_at TEXT')
             WorkspaceStore._retire_legacy_imports(db)
             WorkspaceStore._merge_builtin_bi_profiles(db)
             WorkspaceStore._migrate_account_skill_library(db)
@@ -532,12 +536,13 @@ class WorkspaceStore:
             if definition.workspace:
                 definition = definition.model_copy(update={'workspace': self._resolve_expert_skills(db, owner, definition.workspace)})
             publication_id = profile['publication_id'] or uuid4().hex
-            db.execute('''INSERT INTO published_experts(id,expert_id,title,description,definition,publisher,updated_at)
-                          VALUES (?, ?, ?, ?, ?, ?, ?)
+            now = timestamp()
+            db.execute('''INSERT INTO published_experts(id,expert_id,title,description,definition,publisher,updated_at,published_at)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                           ON CONFLICT(expert_id) DO UPDATE SET title=excluded.title, description=excluded.description,
                             definition=excluded.definition, publisher=excluded.publisher, updated_at=excluded.updated_at''',
                        (publication_id, expert_id, definition.title, definition.description,
-                         definition.model_dump_json(), publisher, timestamp()))
+                         definition.model_dump_json(), publisher, now, now))
             return self._profile_data(self._owned_profile(db, owner, expert_id))
 
     def unpublish_profile(self, owner: str, expert_id: str) -> dict:
@@ -878,12 +883,13 @@ class WorkspaceStore:
     def publish_account_skill(self, owner: str, package_id: str, publisher: str) -> dict:
         with self.connect(write=True) as db:
             skill = self._owned_skill(db, owner, package_id)
-            db.execute('''INSERT INTO published_skills(id,library_id,name,title,description,content,files,publisher,updated_at)
-                          VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(library_id) DO UPDATE SET
+            now = timestamp()
+            db.execute('''INSERT INTO published_skills(id,library_id,name,title,description,content,files,publisher,updated_at,published_at)
+                          VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(library_id) DO UPDATE SET
                           title=excluded.title,description=excluded.description,content=excluded.content,files=excluded.files,
                           publisher=excluded.publisher,updated_at=excluded.updated_at''',
                        (uuid4().hex, package_id, skill['name'], skill['title'], skill['description'], skill['content'],
-                        skill['files'], publisher, timestamp()))
+                        skill['files'], publisher, now, now))
             return self._library_item(db.execute(ACCOUNT_SKILL_METADATA + ' WHERE s.id=?', (package_id,)).fetchone())
 
     def unpublish_account_skill(self, owner: str, package_id: str) -> dict:

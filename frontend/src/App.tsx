@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { AuthPage } from '@/components/auth/AuthPage';
@@ -7,9 +8,12 @@ import { MyModelsView } from '@/components/views/MyModelsView';
 import { MyAgentsView } from '@/components/views/MyAgentsView';
 import { BiConversationRoute } from '@/features/agent-apps/production-bi-analysis/BiConversationRoute';
 import { WorkspacePage } from '@/features/workspace/WorkspacePage';
+import { ADMIN_PATH, ADMIN_USERNAME } from '@/features/admin/api';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { SessionProvider } from '@/context/SessionContext';
 import { Spinner } from '@/components/ui/Spinner';
+
+const AdminPage = lazy(() => import('@/features/admin/AdminPage'));
 
 export default function App() {
   return (
@@ -79,6 +83,9 @@ function Root() {
           <Route path="agents" element={<AgentsRoute />} />
           <Route path="agents/bi/:agentId/:biSessionId?" element={<BiConversationRoute />} />
           <Route path="workspace/:spaceId?" element={<WorkspacePage />} />
+          <Route path={ADMIN_PATH} element={user.username === ADMIN_USERNAME ? (
+            <Suspense fallback={<div className="grid flex-1 place-items-center"><Spinner label="加载管理员空间…" /></div>}><AdminPage /></Suspense>
+          ) : <Navigate to="/chat" replace />} />
         </Route>
         <Route path="*" element={<Navigate to="/chat" replace />} />
       </Routes>

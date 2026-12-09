@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, X } from 'lucide-react';
+import { Check, Copy, ShieldCheck, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/Button';
+import { ADMIN_PATH, ADMIN_USERNAME } from '@/features/admin/api';
 import { AccountAvatar } from './AccountAvatar';
 import './Account.css';
 
@@ -58,7 +60,14 @@ export function AccountProfile({ onClose, onBindEmail }: {
         <AccountAvatar username={user.username} />
         <div className="account-profile-name">
           <p>用户名</p>
-          <strong>{user.username}</strong>
+          <div className="account-profile-name-row">
+            <strong>{user.username}</strong>
+            {user.username === ADMIN_USERNAME && (
+              <Link className="account-profile-admin" to={ADMIN_PATH} onClick={close}>
+                <ShieldCheck size={14} aria-hidden="true" />管理员空间
+              </Link>
+            )}
+          </div>
         </div>
       </div>
       <dl className="account-profile-details">

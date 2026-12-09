@@ -23,6 +23,7 @@ services:
     volumes:
       # Mount source code so Python changes trigger Uvicorn reload.
       - ./agent_app:/app/agent_app
+      - ./frontend/public/announcements.json:/app/frontend/public/announcements.json:ro
       - ./uploads:/app/uploads
     ports:
       - "${BACKEND_PORT:-8000}:8000"
@@ -76,6 +77,7 @@ services:
       args:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+        PLAYWRIGHT_DOWNLOAD_HOST: ${PLAYWRIGHT_DOWNLOAD_HOST:-}
     network_mode: none
     read_only: true
 
@@ -112,9 +114,11 @@ services:
           export WORKSPACE_SKILL_HTTP_URL="$$WORKSPACE_SKILL_HTTP_FALLBACK"
         fi
         exec uvicorn workspace_app.api:app --host 0.0.0.0 --port 8020 --reload \
-          --reload-dir /app/workspace_app --reload-include '*.md' --reload-exclude /app/workspace_app/.data
+          --reload-dir /app/workspace_app --reload-dir /app/agent_app/admin \
+          --reload-include '*.md' --reload-exclude /app/workspace_app/.data
     volumes:
       - ./workspace_app:/app/workspace_app:ro
+      - ./agent_app/admin:/app/agent_app/admin:ro
       - workspace_data:/var/lib/workspace
       - /var/run/docker.sock:/var/run/docker.sock
     networks:

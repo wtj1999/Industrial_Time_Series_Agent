@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 import logging
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+if not __package__:
+    sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
 
 from fastapi import FastAPI, Header, HTTPException, UploadFile, File, Form, Query
 from fastapi.responses import StreamingResponse, JSONResponse
@@ -24,6 +26,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from models.schemas import QueryResponse
 import uvicorn
+
+from agent_app.admin.accounts import router as admin_router
+from agent_app.admin.accounts import announcement_feed_router
+from agent_app.admin.mail import lifespan as mail_lifespan
+from agent_app.auth.middleware import SessionAuthMiddleware
 
 from main import IndustrialTimeSeriesAgent
 from config.settings import settings
@@ -95,10 +102,9 @@ app = FastAPI(
     version=settings.version,
     description="工业时间序列多智能体系统 API",
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=mail_lifespan,
 )
-
-from auth.middleware import SessionAuthMiddleware
 
 app.add_middleware(SessionAuthMiddleware)
 
@@ -712,9 +718,11 @@ async def health_check():
 # Authentication endpoints (register / login / me)
 # ----------------------------------------------------------------------
 
-from auth.routes import router as auth_router
+from agent_app.auth.routes import router as auth_router
 
 app.include_router(auth_router)
+app.include_router(admin_router)
+app.include_router(announcement_feed_router)
 from agent_app.public_datasets_api import router as public_datasets_router
 app.include_router(public_datasets_router)
 from agent_app.data_selection_api import router as data_selection_router
@@ -1122,6 +1130,7 @@ async def http_exception_handler(request, exc):
     """
     return JSONResponse(
         status_code=exc.status_code,
+        headers=exc.headers,
         content={
             "success": False,
             "error": exc.detail,

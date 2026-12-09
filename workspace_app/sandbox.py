@@ -25,7 +25,7 @@ from .sandbox_runtime import (
 )
 
 logger = logging.getLogger(__name__)
-DEFAULT_RUN_SECONDS = 1800
+DEFAULT_RUN_SECONDS = 3600
 COMMAND_SECONDS = 60
 DEFAULT_IDLE_SECONDS = 1800
 SANDBOX_IMAGE = 'its-workspace-sandbox:local'
@@ -222,10 +222,10 @@ class DockerSandbox(BaseSandbox):
                         '--label', f'industrial-ts.workspace.space={self._space_id}',
                         f'--network={self.network}',
                         *(['--add-host=host.docker.internal:host-gateway'] if os.name != 'nt' and self.network != 'none' else []),
-                        '--memory=768m', '--memory-swap=768m', '--shm-size=16m',
+                        '--memory=2g', '--memory-swap=2g', '--shm-size=16m',
                         '--mount=type=volume,destination=/workspace',
-                        '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777,nr_inodes=4096',
-                        f'--tmpfs={PACKAGE_ROOT.as_posix()}:rw,nosuid,nodev,exec,size=320m,uid=10001,gid=10001,mode=0700,nr_inodes=65536',
+                        '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777,nr_inodes=4096',
+                        f'--tmpfs={PACKAGE_ROOT.as_posix()}:rw,nosuid,nodev,exec,size=1g,uid=10001,gid=10001,mode=0700,nr_inodes=65536',
                         '--workdir=/workspace', '--env=HOME=/tmp', '--env=MPLBACKEND=Agg',
                         '--env=OPENBLAS_NUM_THREADS=1', '--env=OMP_NUM_THREADS=1',
                         f'--env=PYTHONUSERBASE={PACKAGE_USER_BASE.as_posix()}',
@@ -348,8 +348,8 @@ class DockerSandbox(BaseSandbox):
         image = docker_call(['inspect', '--format', '{{.Image}}', self.id], seconds=8, limit=256).decode().strip()
         docker_call([
             'run', *CONTAINER_OPTIONS, '--init', '--name', self._downloader, '--label', 'industrial-ts.workspace.pip=true',
-            '--network=bridge', '--memory=512m', '--memory-swap=512m',
-            '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777,nr_inodes=8192',
+            '--network=bridge', '--memory=1536m', '--memory-swap=1536m',
+            '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=1g,mode=1777,nr_inodes=8192',
             '--workdir=/tmp', '--env=HOME=/tmp', *(f'--env={key}' for key in env),
             '--entrypoint=/bin/sleep', image, str(download_seconds + 40),
         ], seconds=25, env=env)

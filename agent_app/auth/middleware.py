@@ -26,5 +26,6 @@ class SessionAuthMiddleware:
             response = JSONResponse({'success': False, 'error': '会话已失效，请重新登录'}, status_code=401, headers={'Cache-Control': 'no-store'})
             return await response(scope, receive, send)
         # Discard any client-supplied identity, including duplicate headers.
+        scope.setdefault('state', {})['auth_user'] = user
         scope['headers'] = [(k, v) for k, v in scope['headers'] if k.lower() != b'x-user-id'] + [(b'x-user-id', user['user_id'].encode())]
         return await self.app(scope, receive, send)

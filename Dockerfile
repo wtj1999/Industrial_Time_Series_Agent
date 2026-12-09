@@ -20,6 +20,7 @@ RUN pip install --index-url "${PIP_INDEX_URL}" --upgrade pip \
 FROM python-deps AS backend
 
 COPY agent_app ./agent_app
+COPY frontend/public/announcements.json ./frontend/public/announcements.json
 
 RUN mkdir -p /app/uploads /app/agent_app/artifacts/anomaly_detection \
     /app/agent_app/artifacts/prediction_models
@@ -77,6 +78,7 @@ COPY workspace_app/requirements.txt ./requirements.txt
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 RUN pip install --index-url "${PIP_INDEX_URL}" -r requirements.txt
 COPY workspace_app ./workspace_app
+COPY agent_app/admin ./agent_app/admin
 
 EXPOSE 8020
 CMD ["uvicorn", "workspace_app.api:app", "--host", "0.0.0.0", "--port", "8020", "--workers", "1"]
@@ -93,6 +95,7 @@ RUN npm ci --omit=dev --no-audit --no-fund --registry "${NPM_REGISTRY}"
 FROM python:3.12-slim AS workspace-sandbox
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 libstdc++6 \
@@ -100,6 +103,10 @@ RUN apt-get update \
 COPY docker/workspace-sandbox/requirements.txt /opt/workspace-sandbox-requirements.txt
 RUN pip install --timeout 60 --index-url "${PIP_INDEX_URL}" \
     -r /opt/workspace-sandbox-requirements.txt
+RUN DEBIAN_FRONTEND=noninteractive python -m playwright install-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
+ARG PLAYWRIGHT_DOWNLOAD_HOST
+RUN python -m playwright install --only-shell chromium
 
 COPY --from=workspace-sandbox-js /usr/local/bin/node /usr/local/bin/node
 COPY --from=workspace-sandbox-js /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
