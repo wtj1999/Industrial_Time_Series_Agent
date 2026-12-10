@@ -16,6 +16,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import yaml
 from pydantic import BaseModel, Discriminator, Field, PrivateAttr, StringConstraints, Tag, TypeAdapter, ValidationError, computed_field, model_validator
 
+from .knowledge.models import MAX_EXPERT_KNOWLEDGE, KnowledgeId
 from .skill_packages import HTTP_OPERATIONS_FILE, SkillAssets, validate_skill_assets
 from .tool_settings import DisabledTools
 
@@ -279,12 +280,15 @@ class ExpertWorkspace(BaseModel):
     action_guide: Annotated[str, StringConstraints(max_length=20000)] = ''
     skills: list[ExpertSkillSelection] | None = Field(default=None, max_length=32)
     subagents: list[ExpertSubagentFile] = Field(default_factory=list, max_length=12)
+    knowledge_base_ids: list[KnowledgeId] = Field(default_factory=list, max_length=MAX_EXPERT_KNOWLEDGE)
 
     @model_validator(mode='after')
     def unique_files(self):
         for files in (self.skills or [], self.subagents):
             if len(files) != len({file.id for file in files}):
                 raise ValueError('同一专家配置中的技能或子智能体名称不能重复')
+        if len(self.knowledge_base_ids) != len(set(self.knowledge_base_ids)):
+            raise ValueError('同一专家不能重复添加知识库')
         return self
 
 

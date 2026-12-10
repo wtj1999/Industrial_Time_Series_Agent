@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, BarChart3, BookOpen, Bot, CalendarClock, Code2, FileText, Folder, FolderOpen, MessageSquare, Plus, Settings2, Terminal, UsersRound } from 'lucide-react';
+import { ArrowUpRight, BarChart3, BookOpen, Bot, CalendarClock, Code2, FileText, Folder, FolderOpen, Library, MessageSquare, Plus, Settings2, Terminal, UsersRound } from 'lucide-react';
 import { useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { ChatInput } from '@/components/chat/ChatInput';
 import type { AppOutletContext } from '@/components/layout/AppLayout';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
+import { WorkspaceKnowledgePanel } from './knowledge/WorkspaceKnowledgePanel';
 import { WorkspaceAutomationPanel } from './WorkspaceAutomationPanel';
 import { WorkspaceExpertsPanel } from './WorkspaceExpertsPanel';
 import { WorkspaceFilePanel } from './WorkspaceFilePanel';
@@ -27,6 +28,7 @@ const workspaceViews = [
   { id: 'experts', label: '专家', Icon: UsersRound },
   { id: 'skills', label: '技能', Icon: BookOpen },
   { id: 'automation', label: '自动化', Icon: CalendarClock },
+  { id: 'knowledge', label: '知识库', Icon: Library },
 ] as const;
 
 export function WorkspacePage() {
@@ -84,10 +86,10 @@ export function WorkspacePage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          <div role="group" aria-label="我的空间视图" className="flex gap-0.5 rounded-lg bg-steel-100 p-0.5">
+          <div role="group" aria-label="我的空间视图" className="flex flex-wrap gap-0.5 rounded-lg bg-steel-100 p-0.5">
             {workspaceViews.map(({ label, Icon, id }) => <button key={id} type="button" aria-pressed={view === id}
               onClick={() => { if (view !== id) setParams(id === 'workspace' ? {} : { view: id }); }}
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-steel-600 hover:text-brand-700 focus-visible:outline-brand-500 aria-pressed:bg-white aria-pressed:font-medium aria-pressed:text-brand-700">
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs text-steel-600 hover:text-brand-700 focus-visible:outline-brand-500 aria-pressed:bg-white aria-pressed:font-medium aria-pressed:text-brand-700">
               <Icon size={14} aria-hidden="true" /> {label}
             </button>)}
           </div>
@@ -101,6 +103,7 @@ export function WorkspacePage() {
       {view === 'skills' ? <WorkspaceSkillsPanel />
       : view === 'automation' ? <WorkspaceAutomationPanel onOpenSpace={id => navigate(workspaceUrl(id))}
         onExample={(id, prompt) => openChat(id, false, prompt)} onExperts={() => setParams({ view: 'experts' })} onChanged={refreshHistory} />
+      : view === 'knowledge' ? <WorkspaceKnowledgePanel />
       : spaceId ? <WorkspaceConversation key={spaceId} id={spaceId} showExperts={showExperts} initialPrompt={initialPrompt} onChat={openChat} onRunStarted={refreshHistory} />
       : showExperts ? <WorkspaceExpertsPanel onChat={openChat} /> : spaces ? (
         <section className="surface grid min-h-0 flex-1 place-items-center p-6 text-center">

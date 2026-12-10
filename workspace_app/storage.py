@@ -17,6 +17,7 @@ from .catalog import (
     CollaborationSettings, Expert, ExpertDefinition, ExpertProfileDefinition, ExpertSkillFile, ExpertSkillReference,
     ExpertWorkspace, Skill, WorkspaceCatalog,
 )
+from .knowledge.schema import initialize_knowledge
 from .model_output import UNPARSED_TOOL_CALL, has_unparsed_tool_call
 from .sandbox_runtime import MAX_FILES
 from .skill_packages import HTTP_OPERATIONS_FILE, MAX_SKILL_PACKAGE_BYTES, PACKAGE_TOO_LARGE, skill_file_text
@@ -59,8 +60,9 @@ def public_run(row: sqlite3.Row) -> dict:
 
 
 class WorkspaceStore:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, builtin_knowledge: dict[str, str] | None = None):
         self.path = path
+        self.builtin_knowledge = dict(builtin_knowledge or {})
         self._lock = Lock()
         self._db: sqlite3.Connection | None = None
 
@@ -199,6 +201,7 @@ class WorkspaceStore:
             WorkspaceStore._merge_builtin_bi_profiles(db)
             WorkspaceStore._migrate_account_skill_library(db)
             db.execute("UPDATE runs SET status='failed', error='工作空间服务重启，任务已结束' WHERE status='running'")
+        initialize_knowledge(db)
 
     @staticmethod
     def _retire_legacy_imports(db: sqlite3.Connection):
@@ -404,7 +407,7 @@ class WorkspaceStore:
         if details:
             result['tools'] = describe_tools(
                 executes=definition.executes, has_subagents=bool(definition.workspace and definition.workspace.subagents),
-                disabled=definition.tools_disabled,
+                has_knowledge=bool(definition.workspace and definition.workspace.knowledge_base_ids), disabled=definition.tools_disabled,
             )
         return result
 
@@ -427,12 +430,21 @@ class WorkspaceStore:
                                 reference_reason=origin.reference_reason if origin else '')
             return profile
 
+    def _require_selectable_knowledge(self, db: sqlite3.Connection, owner: str, ids: set[str]):
+        ids = ids.difference(self.builtin_knowledge)
+        if ids:
+            count = db.execute('''SELECT count(*) FROM knowledge_bases b JOIN json_each(?) j ON j.value=b.id
+                                   WHERE b.owner=?''', (json.dumps(sorted(ids)), owner)).fetchone()[0]
+            if count != len(ids):
+                raise WorkspaceError(422, '部分知识库不存在或当前账号没有访问权限')
+
     def _insert_profile(self, db: sqlite3.Connection, owner: str, definition: ExpertProfileDefinition,
                         kind: str | None = None, template_id: str | None = None) -> dict:
         count = db.execute('SELECT count(*) FROM expert_profiles WHERE owner=? AND archived=0', (owner,)).fetchone()[0]
         if count >= MAX_EXPERT_PROFILES:
             raise WorkspaceError(409, f'每个账号最多创建 {MAX_EXPERT_PROFILES} 位专家')
         if definition.workspace:
+            self._require_selectable_knowledge(db, owner, set(definition.workspace.knowledge_base_ids))
             definition = definition.model_copy(update={'workspace': self._link_expert_skills(db, owner, definition.workspace)})
         expert_id = f'profile-{uuid4().hex}'
         db.execute('''INSERT INTO expert_profiles(id,owner,definition,template_kind,template_id,created_at)
@@ -451,10 +463,14 @@ class WorkspaceStore:
             existing = self._owned_profile(db, owner, expert_id)
             previous = ExpertProfileDefinition.model_validate_json(existing['definition'])
             values = previous.model_dump()
+            prior_ids = previous.workspace.knowledge_base_ids if previous.workspace else []
             if merge_workspace and 'workspace' in changes:
                 changes = changes | {'workspace': (values['workspace'] or {}) | changes['workspace']}
+            elif isinstance(changes.get('workspace'), dict) and 'knowledge_base_ids' not in changes['workspace']:
+                changes = changes | {'workspace': {**changes['workspace'], 'knowledge_base_ids': prior_ids}}
             updated = ExpertProfileDefinition.model_validate(values | changes)
             if updated.workspace and 'workspace' in changes:
+                self._require_selectable_knowledge(db, owner, set(updated.workspace.knowledge_base_ids) - set(prior_ids))
                 updated = updated.model_copy(update={'workspace': self._link_expert_skills(db, owner, updated.workspace)})
             db.execute('UPDATE expert_profiles SET definition=? WHERE id=?', (updated.model_dump_json(), expert_id))
             return self._profile_data(self._owned_profile(db, owner, expert_id))
@@ -534,7 +550,8 @@ class WorkspaceStore:
             profile = self._owned_profile(db, owner, expert_id)
             definition = ExpertProfileDefinition.model_validate_json(profile['definition'])
             if definition.workspace:
-                definition = definition.model_copy(update={'workspace': self._resolve_expert_skills(db, owner, definition.workspace)})
+                workspace = self._resolve_expert_skills(db, owner, definition.workspace)
+                definition = definition.model_copy(update={'workspace': workspace.model_copy(update={'knowledge_base_ids': []})})
             publication_id = profile['publication_id'] or uuid4().hex
             now = timestamp()
             db.execute('''INSERT INTO published_experts(id,expert_id,title,description,definition,publisher,updated_at,published_at)

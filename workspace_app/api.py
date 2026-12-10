@@ -5,7 +5,7 @@ import logging
 import os
 import sqlite3
 from codecs import getincrementaldecoder
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated
@@ -27,6 +27,11 @@ from .catalog import (
     BUILTIN_SKILLS, EXPERT_TEMPLATES, SUBAGENT_LIBRARY, CollaborationSettings,
     ExpertDefinition, ExpertProfileDefinition, ExpertSkillFile, ExpertWorkspace, Skill, expert_template, parse_skill,
 )
+from .knowledge.api import knowledge_router
+from .knowledge.models import load_builtin_knowledge
+from .knowledge.service import KnowledgeService
+from .knowledge.store import KnowledgeStore
+from .knowledge.vectors import KnowledgeVectors
 from .questions import QuestionReply
 from .runner import WorkspaceRunner
 from .sandbox_runtime import IMAGE_FORMATS, MAX_FILES, valid_path
@@ -53,7 +58,10 @@ async def lifespan(app: FastAPI):
     for key in ('MODEL_NAME', 'BASE_URL', 'API_KEY'):
         if value := platform_model.get(key):
             os.environ.setdefault(key, value)
-    store = app.state.store = WorkspaceStore(Path(os.getenv('WORKSPACE_DB', str(APP_DIR / '.data' / 'workspace.sqlite3'))))
+    store = app.state.store = WorkspaceStore(
+        Path(os.getenv('WORKSPACE_DB', str(APP_DIR / '.data' / 'workspace.sqlite3'))),
+        builtin_knowledge=load_builtin_knowledge(),
+    )
     await asyncio.to_thread(store.initialize)
     base_url = os.getenv('AUTH_SERVICE_URL', 'http://127.0.0.1:8000').rstrip('/')
     app.state.auth_url = base_url if base_url.endswith('/api/auth/me') else base_url + '/api/auth/me'
@@ -61,19 +69,31 @@ async def lifespan(app: FastAPI):
         checkpoint_path = store.path.with_suffix('.checkpoints.sqlite3')
         async with AsyncSqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
             await checkpointer.setup()
-            runner = app.state.runner = WorkspaceRunner(store, checkpointer=checkpointer)
-            async with httpx.AsyncClient(timeout=5, trust_env=False) as account:
+            async with (
+                httpx.AsyncClient(timeout=5, trust_env=False) as account,
+                httpx.AsyncClient(timeout=40, trust_env=False) as vector_client,
+            ):
                 app.state.account = account
+                knowledge = app.state.knowledge = KnowledgeService(KnowledgeStore(store), KnowledgeVectors(vector_client))
+                runner = app.state.runner = WorkspaceRunner(store, checkpointer=checkpointer, knowledge=knowledge)
                 dispatcher = AutomationDispatcher(runner)
                 schedule_task = asyncio.create_task(dispatcher.serve())
+                index_task = asyncio.create_task(knowledge.serve()) if knowledge.vectors.configured else None
                 try:
                     yield
                 finally:
                     dispatcher.stopping.set()
+                    if index_task:
+                        index_task.cancel()
                     try:
-                        await schedule_task
+                        if index_task:
+                            with suppress(asyncio.CancelledError):
+                                await index_task
                     finally:
-                        await runner.close()
+                        try:
+                            await schedule_task
+                        finally:
+                            await runner.close()
     finally:
         await asyncio.to_thread(store.close)
 
@@ -119,6 +139,7 @@ async def require_owner(request: Request, authorization: Annotated[str, Header()
 Owner = Annotated[str, Depends(require_owner)]
 FilePath = Annotated[str, Query(min_length=1, max_length=512)]
 app.include_router(workspace_router(require_owner))
+app.include_router(knowledge_router(require_owner))
 
 
 class RunRequest(BaseModel):

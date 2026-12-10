@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  BarChart3, BookOpen, Bot, Check, Code2, FileText, GraduationCap, MessageSquare, MoreHorizontal, Pencil, Plus,
+  BarChart3, BookOpen, Bot, Check, Code2, FileText, GraduationCap, Library, MessageSquare, MoreHorizontal, Pencil, Plus,
   RefreshCw, Search, ShieldCheck, Sparkles, Store, Terminal, Upload, UsersRound, Wrench, type LucideIcon,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
@@ -309,7 +310,7 @@ export function WorkspaceExpertsPanel({ spaceId, active = false, revision = 0, o
             {publication.publication_id ? '更新发布' : '发布模板'}
           </Button>
         </>}>
-        <p className="text-sm leading-6 text-steel-700">发布后，平台账号可以查看并复制这位专家的提示词、技能及配套文件、子智能体配置。再次发布会更新市场中的模板。</p>
+        <p className="text-sm leading-6 text-steel-700">发布后，平台账号可以查看并复制这位专家的提示词、技能及配套文件、子智能体配置。再次发布会更新市场中的模板。知识库可在创建专家后单独配置。</p>
         <div className="mt-4 rounded-xl border border-steel-200 bg-steel-50 px-3 py-3 text-xs leading-5 text-steel-700">{publication.description}</div>
         {error && <p role="alert" className="mt-3 text-xs text-rose-700">{error}</p>}
       </WorkspaceResourceDrawer>}
@@ -320,6 +321,7 @@ export function WorkspaceExpertsPanel({ spaceId, active = false, revision = 0, o
 const EXPERT_ACTIONS = [
   { section: 'skills', icon: Sparkles },
   { section: 'subagents', icon: Bot },
+  { section: 'knowledge', icon: Library },
   { section: 'tools', icon: Wrench },
 ] as const;
 
@@ -329,25 +331,55 @@ function ExpertActions({ title, disabled, onSelect }: {
   onSelect: (section: ExpertSettingsSection) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const wrapper = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    menu.current?.querySelector('button')?.focus();
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    const popup = menu.current;
+    if (!open || !button || !popup) return;
+
+    const margin = 8;
+    const gap = 4;
+    const anchor = button.getBoundingClientRect();
+    const bounds = popup.getBoundingClientRect();
+    const above = anchor.top - gap - margin;
+    const below = window.innerHeight - anchor.bottom - gap - margin;
+    const opensDown = bounds.height <= below || below >= above;
+    const height = Math.min(bounds.height, Math.max(0, opensDown ? below : above));
+    const left = Math.max(margin, Math.min(anchor.right - bounds.width, document.documentElement.clientWidth - bounds.width - margin));
+    popup.style.left = `${left}px`;
+    popup.style.top = `${opensDown ? anchor.bottom + gap : anchor.top - gap - height}px`;
+    popup.style.maxHeight = `${height}px`;
+    popup.querySelector('button')?.focus({ preventScroll: true });
+
     const closeOutside = (event: PointerEvent) => {
-      if (!wrapper.current?.contains(event.target as Node)) setOpen(false);
+      if (event.target instanceof Node && !button.contains(event.target) && !popup.contains(event.target)) setOpen(false);
+    };
+    const closeOnMove = (event: Event) => {
+      if (event.type === 'scroll') {
+        const current = button.getBoundingClientRect();
+        if (current.left === anchor.left && current.top === anchor.top) return;
+      }
+      if (popup.contains(document.activeElement)) button.focus({ preventScroll: true });
+      setOpen(false);
     };
     document.addEventListener('pointerdown', closeOutside);
-    return () => document.removeEventListener('pointerdown', closeOutside);
+    window.addEventListener('scroll', closeOnMove, true);
+    window.addEventListener('resize', closeOnMove);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      window.removeEventListener('scroll', closeOnMove, true);
+      window.removeEventListener('resize', closeOnMove);
+    };
   }, [open]);
 
   const handleKeys = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape' && open) {
       event.preventDefault();
       setOpen(false);
-      trigger.current?.focus();
+      trigger.current?.focus({ preventScroll: true });
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (!open) {
@@ -361,20 +393,23 @@ function ExpertActions({ title, disabled, onSelect }: {
     }
   };
 
-  return <div ref={wrapper} className="relative shrink-0" onKeyDown={handleKeys}
-    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
+  return <div className="shrink-0" onKeyDown={handleKeys}
+    onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget) && !menu.current?.contains(event.relatedTarget)) setOpen(false);
+    }}>
     <IconButton ref={trigger} type="button" className="h-8 w-8" title="更多管理" aria-label={`更多操作 ${title}`}
-      aria-haspopup="menu" aria-expanded={open} active={open} disabled={disabled} onClick={() => setOpen(value => !value)}>
+      aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
+      active={open} disabled={disabled} onClick={() => setOpen(value => !value)}>
       <MoreHorizontal size={17} aria-hidden="true" />
     </IconButton>
-    {open && <div role="menu" aria-label={`${title}的管理入口`} ref={menu}
-      className="absolute bottom-full right-0 z-20 mb-1 min-w-32 rounded-xl border border-steel-200 bg-white p-1 shadow-lg">
+    {open && createPortal(<div id={menuId} role="menu" aria-label={`${title}的管理入口`} ref={menu}
+      className="fixed z-[60] w-36 max-w-[calc(100vw_-_1rem)] overflow-y-auto overscroll-contain rounded-xl border border-steel-200 bg-white p-1 shadow-lg">
       {EXPERT_ACTIONS.map(({ section, icon: Icon }) => <button key={section} type="button" role="menuitem"
         className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-steel-700 hover:bg-brand-50 hover:text-brand-700 focus-visible:bg-brand-50 focus-visible:outline-none"
-        onClick={() => { setOpen(false); onSelect(section); }}>
+        onClick={() => { trigger.current?.focus({ preventScroll: true }); setOpen(false); onSelect(section); }}>
         <Icon size={16} aria-hidden="true" /> {EXPERT_SETTINGS_LABELS[section]}
       </button>)}
-    </div>}
+    </div>, document.body)}
   </div>;
 }
 

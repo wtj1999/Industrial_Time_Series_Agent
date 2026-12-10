@@ -3,16 +3,18 @@ import { ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import type { WorkspaceExpertWorkspace } from './api';
+import { WorkspaceExpertKnowledge } from './knowledge/WorkspaceExpertKnowledge';
 import { WorkspaceExpertResourcePicker, type ExpertResourceKind } from './WorkspaceExpertResourcePicker';
 import { WorkspaceSkillEditor } from './WorkspaceSkillEditor';
 
-export const EMPTY_EXPERT_WORKSPACE: WorkspaceExpertWorkspace = { action_guide: '', skills: [], subagents: [] };
+const EMPTY_KNOWLEDGE: string[] = [];
+export const EMPTY_EXPERT_WORKSPACE: WorkspaceExpertWorkspace = { action_guide: '', skills: [], subagents: [], knowledge_base_ids: EMPTY_KNOWLEDGE };
 
 export function WorkspaceExpertComposer({ prompt, workspace, executes, section, onPrompt, onChange }: {
   prompt: string;
   workspace: WorkspaceExpertWorkspace;
   executes: boolean;
-  section?: ExpertResourceKind;
+  section?: ExpertResourceKind | 'knowledge';
   onPrompt?: (value: string) => void;
   onChange?: (value: WorkspaceExpertWorkspace) => void;
 }) {
@@ -20,6 +22,7 @@ export function WorkspaceExpertComposer({ prompt, workspace, executes, section, 
   const [editing, setEditing] = useState<{ packageId: string; path: string } | null>(null);
   const skills = workspace.skills ?? [];
   const { subagents } = workspace;
+  const knowledgeIds = workspace.knowledge_base_ids ?? EMPTY_KNOWLEDGE;
   const editedSkill = editing && skills.find(item => item.package_id === editing.packageId);
 
   return <div className="space-y-5">
@@ -31,7 +34,7 @@ export function WorkspaceExpertComposer({ prompt, workspace, executes, section, 
           onEdit={onChange && (value => onChange({ ...workspace, action_guide: value }))} />
       </div>
     </section>}
-    {section !== 'subagents' && <section className="space-y-2" aria-label="技能列表">
+    {(!section || section === 'skills') && <section className="space-y-2" aria-label="技能列表">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-sm font-semibold text-steel-900">技能列表（{skills.length}）</h4>
         {onChange && <Button type="button" size="sm" variant="ghost" disabled={skills.length >= 32} onClick={() => setPicker('skills')}>
@@ -62,7 +65,7 @@ export function WorkspaceExpertComposer({ prompt, workspace, executes, section, 
         此专家暂未添加技能。
       </p>}
     </section>}
-    {section !== 'skills' && <section className="space-y-2" aria-label="子智能体列表">
+    {(!section || section === 'subagents') && <section className="space-y-2" aria-label="子智能体列表">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-sm font-semibold text-steel-900">子智能体列表（{subagents.length}）</h4>
         {onChange && <Button type="button" size="sm" variant="ghost" disabled={subagents.length >= 12} onClick={() => setPicker('subagents')}>
@@ -86,6 +89,8 @@ export function WorkspaceExpertComposer({ prompt, workspace, executes, section, 
         </ExpertFileRow>)}
       </div> : <p className="rounded-lg border border-dashed border-steel-200 px-3 py-2 text-xs text-steel-500">此专家暂未添加子智能体。</p>}
     </section>}
+    {(section === 'knowledge' || (!section && (onChange || knowledgeIds.length > 0))) && <WorkspaceExpertKnowledge ids={knowledgeIds}
+      onChange={onChange && (knowledge_base_ids => onChange({ ...workspace, knowledge_base_ids }))} />}
     {picker && onChange && <WorkspaceExpertResourcePicker kind={picker}
       selected={(picker === 'skills' ? skills : subagents).map(file => file.id)} onClose={() => setPicker(null)}
       onPick={file => 'executes' in file

@@ -5,7 +5,7 @@ import type { WorkspaceExpertProfile, WorkspaceExpertSettings } from './api';
 import { EMPTY_EXPERT_WORKSPACE, WorkspaceExpertComposer } from './WorkspaceExpertComposer';
 import { WorkspaceResourceDrawer } from './WorkspaceResourceDrawer';
 
-export const EXPERT_SETTINGS_LABELS = { skills: '技能', subagents: '子智能体', tools: '工具' } as const;
+export const EXPERT_SETTINGS_LABELS = { skills: '技能', subagents: '子智能体', knowledge: '知识库', tools: '工具' } as const;
 export type ExpertSettingsSection = keyof typeof EXPERT_SETTINGS_LABELS;
 
 export function WorkspaceExpertManageDrawer({ profile, section, busy, error, onClose, onSave }: {
@@ -23,6 +23,7 @@ export function WorkspaceExpertManageDrawer({ profile, section, busy, error, onC
   const save = () => {
     if (section === 'tools') onSave({ tools_disabled: disabledTools });
     else if (section === 'skills') onSave({ workspace: { skills: workspace.skills } });
+    else if (section === 'knowledge') onSave({ workspace: { knowledge_base_ids: workspace.knowledge_base_ids ?? [] } });
     else onSave({ workspace: { subagents: workspace.subagents } });
   };
 

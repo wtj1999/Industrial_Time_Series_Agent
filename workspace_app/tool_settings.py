@@ -6,6 +6,7 @@ from typing import Annotated, Literal, get_args
 from pydantic import Field
 
 ASK_USER_TOOL = 'ask_user_question'
+SEARCH_KNOWLEDGE_TOOL = 'search_knowledge'
 READ_TOOLS = ('ls', 'read_file', 'glob', 'grep')
 FILE_WRITE_TOOLS = ('write_file', 'edit_file', 'delete', 'execute')
 WRITE_TOOLS = (*FILE_WRITE_TOOLS, 'install_python_packages')
@@ -39,12 +40,13 @@ TOOL_CATALOG = (
     ('task', '子智能体任务', '规划与子智能体'),
     ('web_fetch', '抓取网页', '网页与浏览器'),
     ('browser_use', '使用浏览器', '网页与浏览器'),
+    (SEARCH_KNOWLEDGE_TOOL, '检索知识库', '知识库'),
     (ASK_USER_TOOL, '向你提问', '用户交互'),
     *AUTOMATION_TOOLS,
 )
 
 
-def describe_tools(*, executes: bool, has_subagents: bool, disabled: Collection[str]) -> list[dict]:
+def describe_tools(*, executes: bool, has_subagents: bool, disabled: Collection[str], has_knowledge: bool = False) -> list[dict]:
     settings = []
     for name, label, category in TOOL_CATALOG:
         reason = ''
@@ -52,6 +54,8 @@ def describe_tools(*, executes: bool, has_subagents: bool, disabled: Collection[
             reason = '需要专家的沙箱执行权限'
         elif name == 'task' and not has_subagents:
             reason = '需要添加子智能体'
+        elif name == SEARCH_KNOWLEDGE_TOOL and not has_knowledge:
+            reason = '需要在专家中添加知识库'
         settings.append({
             'name': name, 'label': label, 'category': category,
             'configurable': name in CONFIGURABLE_TOOLS, 'reason': reason,

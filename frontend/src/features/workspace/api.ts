@@ -5,6 +5,7 @@ const SPACES = '/spaces';
 const EXPERTS = '/experts';
 const SKILLS = '/skills';
 const AUTOMATIONS = '/automations';
+export const KNOWLEDGE = '/knowledge';
 export const MAX_QUERY_LENGTH = 6000;
 
 export interface SpaceSummary {
@@ -155,6 +156,7 @@ export interface WorkspaceExpertWorkspace {
   action_guide: string;
   skills: WorkspaceExpertSkillFile[] | null;
   subagents: WorkspaceSubagentFile[];
+  knowledge_base_ids?: string[];
 }
 export interface WorkspaceExpertProfileDefinition extends WorkspaceExpertDefinition {
   workspace?: WorkspaceExpertWorkspace | null;
@@ -224,7 +226,7 @@ async function request(path: string, options: RequestInit = {}) {
     const body = await response.json().catch(() => null);
     const detail = body?.detail;
     if (typeof detail === 'string') throw new Error(detail);
-    if ((path.startsWith(EXPERTS) || path.startsWith(SKILLS) || path.startsWith(AUTOMATIONS)) && Array.isArray(detail) && typeof detail[0]?.msg === 'string') {
+    if ([EXPERTS, SKILLS, AUTOMATIONS, KNOWLEDGE].some(prefix => path.startsWith(prefix)) && Array.isArray(detail) && typeof detail[0]?.msg === 'string') {
       throw new Error(detail[0].msg.replace(/^Value error, /, ''));
     }
     throw new Error('工作空间请求失败，请稍后重试');
@@ -398,3 +400,5 @@ function saveBlob(blob: Blob, name: string) {
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '工作空间请求失败，请稍后重试';
 }
+
+export { request as workspaceRequest, json as workspaceJson, saveBlob };

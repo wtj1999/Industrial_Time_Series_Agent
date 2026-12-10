@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from langchain_core.messages import AIMessage, ToolMessage
 
 from .model_output import has_unparsed_tool_call
+from .tool_settings import SEARCH_KNOWLEDGE_TOOL
 
 
 class Progress:
@@ -32,6 +33,8 @@ class Progress:
                         args = call['args']
                         target = (args.get('command') or args.get('file_path') or args.get('path')
                                   or args.get('requirements') or args.get('description') or '')
+                        if call['name'] == SEARCH_KNOWLEDGE_TOOL:
+                            target = args.get('query', '')
                         if call['name'] in ('web_fetch', 'browser_use'):
                             target = str(args.get('action', ''))
                             try:
