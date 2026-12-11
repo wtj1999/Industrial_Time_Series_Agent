@@ -25,7 +25,13 @@ CURATED_LIBRARY = LIBRARY / 'curated'
 GENERAL_ASSISTANT_ID = 'general-assistant'
 MAX_CUSTOM_EXPERTS = 8
 MAX_EXPERT_PROFILES = 64
+MAX_SKILL_DESCRIPTION_LENGTH = 4096
 CatalogId = Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$', max_length=64)]
+
+
+class ChatResourceRef(BaseModel):
+    kind: Literal['skill', 'knowledge', 'subagent']
+    id: CatalogId | KnowledgeId
 
 
 @dataclass(frozen=True)
@@ -160,7 +166,7 @@ def parse_skill(text: str, *, custom: bool = False) -> Skill:
         TypeAdapter(CatalogId).validate_python(name)
     except ValidationError as exc:
         raise ValueError('技能 name 须以小写字母开头，使用小写字母、数字和连字符') from exc
-    description = required_text(meta, 'description', 512)
+    description = required_text(meta, 'description', MAX_SKILL_DESCRIPTION_LENGTH)
     title = required_text(meta, 'title', 80) if 'title' in meta else name
     # Imported Markdown supplies instructions. Tool registration remains server-owned.
     frontmatter = yaml.safe_dump({'name': name, 'description': description, 'title': title}, allow_unicode=True)
@@ -224,8 +230,9 @@ class ExpertSkillFile(BaseModel):
     def from_skill(cls, skill: Skill) -> 'ExpertSkillFile':
         # Some reference packages use a display name in place of a portable folder name.
         _, instructions = read_manifest(skill.content)
-        header = yaml.safe_dump({'name': skill.id, 'title': skill.title[:80], 'description': skill.description[:512]},
-                                allow_unicode=True)
+        header = yaml.safe_dump({
+            'name': skill.id, 'title': skill.title[:80], 'description': skill.description[:MAX_SKILL_DESCRIPTION_LENGTH],
+        }, allow_unicode=True)
         file = cls(id=skill.id, content=f'---\n{header}---\n\n{instructions}\n', custom=skill.custom, files=skill.files)
         if skill.custom and (skill.platform_operations is not None or skill.reference_reason):
             file._resolved_skill = replace(file._parsed_skill, platform_operations=skill.platform_operations,

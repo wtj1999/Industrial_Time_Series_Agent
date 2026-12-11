@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from .catalog import (
     BUILTIN_SKILLS, EXPERT_TEMPLATES, GENERAL_ASSISTANT_ID, MAX_CUSTOM_EXPERTS, MAX_EXPERT_PROFILES,
-    CollaborationSettings, Expert, ExpertDefinition, ExpertProfileDefinition, ExpertSkillFile, ExpertSkillReference,
+    ChatResourceRef, CollaborationSettings, Expert, ExpertDefinition, ExpertProfileDefinition, ExpertSkillFile, ExpertSkillReference,
     ExpertWorkspace, Skill, WorkspaceCatalog,
 )
 from .knowledge.schema import initialize_knowledge
@@ -48,7 +48,8 @@ def timestamp() -> str:
 
 
 def public_run(row: sqlite3.Row) -> dict:
-    run = {**dict(row), 'progress': json.loads(row['progress']), 'attachments': json.loads(row['attachments'])}
+    run = {**dict(row), 'progress': json.loads(row['progress']), 'attachments': json.loads(row['attachments']),
+           'resources': json.loads(row['resources'])}
     if run['status'] == 'completed' and has_unparsed_tool_call(run['answer']):
         run.update(status='partial', answer='', error=f'{UNPARSED_TOOL_CALL} 可在文件列表查看已保存的产物。')
     if run['status'] != 'running':
@@ -112,7 +113,7 @@ class WorkspaceStore:
                     id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
                     query TEXT NOT NULL, status TEXT NOT NULL,
                     answer TEXT NOT NULL DEFAULT '', error TEXT, progress TEXT NOT NULL DEFAULT '{}',
-                    created_at TEXT NOT NULL, attachments TEXT NOT NULL DEFAULT '[]'
+                    created_at TEXT NOT NULL, attachments TEXT NOT NULL DEFAULT '[]', resources TEXT NOT NULL DEFAULT '[]'
                 );
                 CREATE INDEX IF NOT EXISTS recent_runs ON runs(space_id, created_at DESC);
                 CREATE UNIQUE INDEX IF NOT EXISTS space_active_run ON runs(space_id) WHERE status = 'running';
@@ -187,8 +188,11 @@ class WorkspaceStore:
                 CREATE INDEX IF NOT EXISTS recent_automation_executions ON automation_executions(job_id, created_at DESC);
                 CREATE INDEX IF NOT EXISTS queued_automation_executions ON automation_executions(created_at) WHERE status='queued';
             ''')
-            if not any(column['name'] == 'attachments' for column in db.execute('PRAGMA table_info(runs)')):
+            run_columns = {column['name'] for column in db.execute('PRAGMA table_info(runs)')}
+            if 'attachments' not in run_columns:
                 db.execute("ALTER TABLE runs ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'")
+            if 'resources' not in run_columns:
+                db.execute("ALTER TABLE runs ADD COLUMN resources TEXT NOT NULL DEFAULT '[]'")
             if not any(column['name'] == 'files' for column in db.execute('PRAGMA table_info(space_skills)')):
                 db.execute("ALTER TABLE space_skills ADD COLUMN files TEXT NOT NULL DEFAULT '{}'")
             if not any(column['name'] == 'purpose' for column in db.execute('PRAGMA table_info(expert_chats)')):
@@ -430,13 +434,19 @@ class WorkspaceStore:
                                 reference_reason=origin.reference_reason if origin else '')
             return profile
 
+    def _selectable_knowledge(self, db: sqlite3.Connection, owner: str, ids: set[str]) -> dict[str, tuple[str, str]]:
+        bases = {base_id: (self.builtin_knowledge[base_id], '') for base_id in ids.intersection(self.builtin_knowledge)}
+        personal = ids.difference(bases)
+        if personal:
+            rows = db.execute('''SELECT b.id,b.title,b.description FROM knowledge_bases b
+                                 JOIN json_each(?) j ON j.value=b.id WHERE b.owner=?''',
+                              (json.dumps(sorted(personal)), owner))
+            bases.update((row['id'], (row['title'], row['description'])) for row in rows)
+        return bases
+
     def _require_selectable_knowledge(self, db: sqlite3.Connection, owner: str, ids: set[str]):
-        ids = ids.difference(self.builtin_knowledge)
-        if ids:
-            count = db.execute('''SELECT count(*) FROM knowledge_bases b JOIN json_each(?) j ON j.value=b.id
-                                   WHERE b.owner=?''', (json.dumps(sorted(ids)), owner)).fetchone()[0]
-            if count != len(ids):
-                raise WorkspaceError(422, '部分知识库不存在或当前账号没有访问权限')
+        if ids and len(self._selectable_knowledge(db, owner, ids)) != len(ids):
+            raise WorkspaceError(422, '部分知识库不存在或当前账号没有访问权限')
 
     def _insert_profile(self, db: sqlite3.Connection, owner: str, definition: ExpertProfileDefinition,
                         kind: str | None = None, template_id: str | None = None) -> dict:
@@ -494,6 +504,52 @@ class WorkspaceStore:
                              JOIN spaces s ON s.id=c.space_id
                              JOIN expert_profiles p ON p.id=c.expert_id AND p.owner=s.owner
                              WHERE c.space_id=?''', (space_id,)).fetchone()
+
+    def _chat_resources(self, db: sqlite3.Connection, owner: str, expert: sqlite3.Row | None) -> list[dict]:
+        if expert is None or expert['retired']:
+            return []
+        workspace = ExpertProfileDefinition.model_validate_json(expert['definition']).workspace
+        if workspace is None:
+            return []
+
+        skills = workspace.skills or []
+        package_ids = [file.package_id for file in skills if isinstance(file, ExpertSkillReference)]
+        packages = {}
+        if package_ids:
+            rows = db.execute('''SELECT s.id,s.name,s.title,s.description,s.source_id FROM account_skills s
+                                 JOIN json_each(?) j ON j.value=s.id WHERE s.owner=?''', (json.dumps(package_ids), owner))
+            packages = {row['id']: row for row in rows}
+        resources = []
+        for file in skills:
+            if isinstance(file, ExpertSkillReference):
+                package = packages.get(file.package_id)
+                if package is None or package['name'] != file.id:
+                    continue
+                origin = BUILTIN_SKILLS.get(self._builtin_skill_id(package) or '')
+                if origin and origin.reference_reason:
+                    continue
+                title, description = package['title'], package['description']
+            else:
+                if file.reference_reason:
+                    continue
+                title, description = file.title, file.skill.description
+            resources.append({'kind': 'skill', 'id': file.id, 'title': title, 'description': description})
+
+        kb_ids = workspace.knowledge_base_ids
+        knowledge = self._selectable_knowledge(db, owner, set(kb_ids))
+        for base_id in kb_ids:
+            if base_id in knowledge:
+                title, description = knowledge[base_id]
+                resources.append({'kind': 'knowledge', 'id': base_id, 'title': title, 'description': description})
+        for file in workspace.subagents:
+            title, description, _ = file.manifest
+            resources.append({'kind': 'subagent', 'id': file.id, 'title': title, 'description': description})
+        return resources
+
+    def chat_resources(self, owner: str, space_id: str) -> list[dict]:
+        with self.connect() as db:
+            self.owned_space(db, owner, space_id)
+            return self._chat_resources(db, owner, self._chat_expert(db, space_id))
 
     def open_expert_chat(self, owner: str, expert_id: str, *, fresh: bool = False) -> dict:
         with self.connect(write=True) as db:
@@ -952,12 +1008,12 @@ class WorkspaceStore:
             return row[0]
 
     def start_run(self, owner: str, space_id: str, query: str, attachments: tuple[str, ...] = (),
-                  *, automation_execution_id: str | None = None) -> dict:
+                  *, automation_execution_id: str | None = None, resources: tuple[ChatResourceRef, ...] = ()) -> dict:
         run_id, now = uuid4().hex, timestamp()
         with self.connect(write=True) as db:
             self.owned_space(db, owner, space_id)
-            if db.execute('''SELECT 1 FROM expert_chats c JOIN expert_profiles p ON c.expert_id=p.id
-                             WHERE c.space_id=? AND p.retired=1''', (space_id,)).fetchone():
+            expert = self._chat_expert(db, space_id)
+            if expert is not None and expert['retired']:
                 raise WorkspaceError(409, '此专家已归档。可在「我的专家」打开通用助手的新对话。')
             if automation_execution_id:
                 scheduled = db.execute('''SELECT j.prompt FROM automation_executions e
@@ -978,13 +1034,23 @@ class WorkspaceStore:
                 paths = {row['path'] for row in db.execute('SELECT path FROM files WHERE space_id=?', (space_id,))}
                 if not paths.issuperset(attachments):
                     raise WorkspaceError(404, '当前空间中的图片附件不存在')
+            selected = []
+            if resources:
+                available = {(item['kind'], item['id']): item['title'] for item in self._chat_resources(db, owner, expert)}
+                requested = dict.fromkeys((item.kind, item.id) for item in resources)
+                if not available.keys() >= requested.keys():
+                    raise WorkspaceError(422, '部分资源已失效，请在对话里移除后重新选择')
+                selected = [{'kind': kind, 'id': resource_id, 'title': available[kind, resource_id]}
+                            for kind, resource_id in requested]
             if not db.execute('''SELECT 1 FROM runs WHERE space_id=? UNION ALL
                                  SELECT 1 FROM expert_chats WHERE space_id=? AND purpose='automation' LIMIT 1''',
                               (space_id, space_id)).fetchone():
                 title = ' '.join(query.split())[:48]
                 db.execute('UPDATE spaces SET title=? WHERE id=?', (title, space_id))
-            db.execute("INSERT INTO runs(id,space_id,query,status,created_at,attachments) VALUES (?,?,?,'running',?,?)",
-                       (run_id, space_id, query, now, json.dumps(attachments, ensure_ascii=False)))
+            db.execute('''INSERT INTO runs(id,space_id,query,status,created_at,attachments,resources)
+                          VALUES (?,?,?,'running',?,?,?)''',
+                       (run_id, space_id, query, now, json.dumps(attachments, ensure_ascii=False),
+                        json.dumps(selected, ensure_ascii=False)))
             if automation_execution_id:
                 db.execute("UPDATE automation_executions SET status='dispatched', run_id=? WHERE id=?",
                            (run_id, automation_execution_id))

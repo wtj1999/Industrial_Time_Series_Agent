@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, BarChart3, BookOpen, Bot, CalendarClock, Code2, FileText, Folder, FolderOpen, Library, MessageSquare, Plus, Settings2, Terminal, UsersRound } from 'lucide-react';
 import { useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { ChatInput } from '@/components/chat/ChatInput';
+import type { ChatResource } from '@/components/chat/ChatResourcePicker';
 import type { AppOutletContext } from '@/components/layout/AppLayout';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
@@ -14,7 +15,7 @@ import { WorkspaceSettingsDialog } from './WorkspaceSettingsDialog';
 import { WorkspaceSkillsPanel } from './WorkspaceSkillsPanel';
 import { referencedImages } from './workspaceImages';
 import {
-  createSpace, errorMessage, MAX_QUERY_LENGTH, openExpertChat, readRun, readSpace,
+  createSpace, errorMessage, listChatResources, MAX_QUERY_LENGTH, openExpertChat, readRun, readSpace,
   startRun, stopRun, uploadFile, workspaceUrl, type WorkspaceDetail,
 } from './api';
 
@@ -209,7 +210,8 @@ function WorkspaceConversation({ id, showExperts, initialPrompt, onChat, onRunSt
   }, [filesOpen, showExperts, space?.runs]);
 
   const clearInjected = useCallback(() => setInjectedText(''), []);
-  const submit = async (query: string, attachments: File[]) => {
+  const loadResources = useCallback((signal: AbortSignal) => listChatResources(id, signal), [id]);
+  const submit = async (query: string, attachments: File[], resources: ChatResource[]) => {
     if (query.length > MAX_QUERY_LENGTH) {
       setError(`任务描述最多 ${MAX_QUERY_LENGTH} 字符`);
       return false;
@@ -229,7 +231,7 @@ function WorkspaceConversation({ id, showExperts, initialPrompt, onChat, onRunSt
         paths.push(added.path);
         setSpace(current => current?.id === id ? { ...current, files: [...current.files, added] } : current);
       }
-      const run = await startRun(id, query, paths);
+      const run = await startRun(id, query, paths, resources.map(({ kind, id }) => ({ kind, id })));
       followActivity.current = true;
       setSpace(current => current?.id === id ? { ...current, runs: [...current.runs, run] } : current);
       void onRunStarted();
@@ -339,10 +341,12 @@ function WorkspaceConversation({ id, showExperts, initialPrompt, onChat, onRunSt
           {retired ? <p className="border-t border-steel-100 px-4 py-3 text-xs text-steel-600">
             此专家已归档。可查看历史对话和工作区文件，或从「我的专家」打开通用助手的新对话。
           </p> : <ChatInput key={id} streaming={!!runId} disabled={pending !== null} imageAttachments injectedText={injectedText} onConsumeInjected={clearInjected}
+            loadResources={expert ? loadResources : undefined}
             onSubmit={submit} onStop={() => {
               if (runId) void stopRun(id, runId).catch(err => setError(errorMessage(err)));
             }} placeholder={expert ? `给「${expert.title}」发消息` : '描述要分析、编写或执行的任务'}
-            footerText="回车发送 · Shift+Enter 换行" busyText={running?.progress.question ? '等待你的回答' : '智能体处理请求中'} stopTitle="停止任务" />}
+            footerText={expert ? '/ 技能、知识库 · @ 子智能体' : '回车发送 · Shift+Enter 换行'}
+            busyText={running?.progress.question ? '等待你的回答' : '智能体处理请求中'} stopTitle="停止任务" />}
         </section>
         <WorkspaceFilePanel id={id} files={space.files} revision={revision}
           busy={Boolean(runId && !waitingForAnswer) || pending !== null || retired} uploading={pending === 'upload'}

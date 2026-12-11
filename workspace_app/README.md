@@ -17,6 +17,8 @@
 
 「我的专家」卡片的三点菜单可管理技能、子智能体、知识库和工具。工具开关从下一轮任务起生效，沙箱执行权限由专家设置统一控制。
 
+在专家对话中输入 `/`，可以选择该专家已配置的技能或知识库。输入 `@` 可以指定已配置的子智能体。可继续键入关键词，用方向键浏览，按 Enter 或 Tab 选中。把任务和选中的标签一起发送后，专家会按指定配置处理本轮请求，标签会保留在这条消息中。
+
 「工具 → 网页与浏览器」提供「抓取网页」和「使用浏览器」。抓取可取得网页正文和 Markdown。浏览器可打开网页、读取页面元素、点击、输入、滚动、切换标签和截图。每个空间 ID 在首次使用浏览器时启动自己的 Chromium，后续轮次复用标签页、Cookie、本地存储和缓存。会话重置、服务重载或空闲回收时清理浏览器进程和临时目录。空闲时限沿用 `WORKSPACE_SANDBOX_IDLE_SECONDS`，默认 30 分钟。开启工作区写入权限时，截图会保存到对应空间的产物中。
 
 浏览器为网页导航留出 60 秒。可交互元素尚未出现且页面仍在加载，或页面暂无可见内容时，`dom_tree` 会等待最多 8 秒。遇到页面脚本、样式等资源加载问题时，工具结果会附上 `resource_errors`。
@@ -73,7 +75,7 @@ Linux 容器内，各浏览器以独立的非 root 用户运行。Landlock 限�
 
 「我的空间 → 技能」提供「我的技能」「内置技能」和「技能市场」。在「我的技能」导入或更新技能包。包内可保存 `scripts/`、`references/`、模板和许可证，用户可查看说明、文件列表和下载 ZIP。平台内置技能来自 `workspace_app/library/curated/skills/<id>/`。
 
-「导入技能」支持单个 Markdown、文件夹或 ZIP。技能包需要带 `name`、`description` 及正文的 `SKILL.md`。整包最多 512 个文件，包含 `SKILL.md`，总大小限 8 MiB。导入时按当前账号中的 `name` 查重。在「我的技能」点「编辑」，或展开专家技能列表中的个人技能，可逐个编辑 `SKILL.md`、脚本和其他 UTF-8 文本文件。保存时沿用 `name`，各引用专家会在下一次任务中加载新版。二进制文件可下载原文件。
+「导入技能」支持单个 Markdown、文件夹或 ZIP。技能包需要带 `name`、`description` 及正文的 `SKILL.md`，其中 `description` 最长 4096 个字符。整包最多 2048 个文件，包含 `SKILL.md`，总大小限 64 MiB。导入时按当前账号中的 `name` 查重。在「我的技能」点「编辑」，或展开专家技能列表中的个人技能，可逐个编辑 `SKILL.md`、脚本和其他 UTF-8 文本文件。保存时沿用 `name`，各引用专家会在下一次任务中加载新版。二进制文件可下载原文件。
 
 在「内置技能」点击「创建到我的技能」可复制技能说明和配套文件。创建后在个人技能卡片上编辑。再次从同一内置技能进入时会打开已有副本。内置技能的运行连接由平台按来源提供。
 
@@ -120,7 +122,7 @@ Linux 容器内，各浏览器以独立的非 root 用户运行。Landlock 限�
 
 Compose 将宿主机的 `./workspace_app` 只读挂载到 `/app/workspace_app`。在部署目录编辑 Python 或 Markdown 文件会触发 Uvicorn 重载。更新挂载或服务环境变量后，用 `docker compose up -d --no-deps --no-build workspace-backend` 重新创建已有镜像的服务。改动 `workspace_app/requirements.txt` 时重建 `workspace-backend` 镜像，改动 `workspace_app/sandbox_runtime.py` 时重建 `workspace-sandbox` 镜像。空间数据由独立的数据卷保存，正在执行的任务会随进程重载而结束。
 
-独立的 Workspace 服务调用平台 `/api/auth/me` 验证登录。文字对话可以直接回复。首次访问任务文件、执行命令或安装依赖时才创建 Linux 容器，同一个空间 ID 的后续执行任务串行复用它。每轮首次使用容器时，从已保存的快照同步工作区文件。任务结束时清理执行进程。根文件系统只读，任务进程以非 root 用户运行。镜像预装 Python、pandas、NumPy、SciPy、scikit-learn、Matplotlib、openpyxl 和 PyArrow，并配置了 Matplotlib 中文字体。
+独立的 Workspace 服务调用平台 `/api/auth/me` 验证登录。文字对话可以直接回复。首次访问任务文件、执行命令或安装依赖时才创建 Linux 容器，同一个空间 ID 的后续执行任务串行复用它。每轮首次使用容器时，从已保存的快照同步工作区文件。任务结束时清理执行进程。根文件系统只读，任务进程以非 root 用户运行。每个任务容器的进程和线程共用 1024 个名额。镜像预装 Python、pandas、NumPy、SciPy、scikit-learn、Matplotlib、openpyxl 和 PyArrow，并配置了 Matplotlib 中文字体。
 
 Compose 默认让执行容器加入项目的 `<项目名>_workspace_skills` 专用桥接网络，Workspace 后端也接入此网络。本机独立启动时默认使用 Docker `bridge`。访问公网和内网的能力取决于 Docker 宿主机的路由及防火墙。可在 `workspace_app/.env` 中用 `WORKSPACE_SANDBOX_NETWORK` 选择 Docker 网络，设为 `none` 时禁用执行容器联网。切换网络后重新创建 `workspace-backend` 服务容器，新建的会话容器会采用该设置。
 

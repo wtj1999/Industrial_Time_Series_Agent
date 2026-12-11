@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type ChangeEvent,
@@ -10,6 +11,7 @@ import {
 import { ArrowUp, FileUp, ImagePlus, Loader2, Paperclip, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/utils/cn';
+import { ChatResourceMenu, ChatResourceTags, useChatResourcePicker, type ChatResource, type LoadChatResources } from './ChatResourcePicker';
 
 interface ChatInputOptions {
   streaming: boolean;
@@ -24,7 +26,8 @@ interface ChatInputOptions {
 }
 
 type Props = ChatInputOptions & (
-  | { imageAttachments: true; onSubmit: (text: string, images: File[]) => Promise<boolean>; allowFileUpload?: never }
+  | { imageAttachments: true; onSubmit: (text: string, images: File[], resources: ChatResource[]) => Promise<boolean>;
+      allowFileUpload?: never; loadResources?: LoadChatResources }
   | { imageAttachments?: false; onSubmit: (text: string, file: File | null) => void; allowFileUpload?: boolean }
 );
 
@@ -51,14 +54,20 @@ export function ChatInput(props: Props) {
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const resourceId = useId();
+  const loadResources = props.imageAttachments ? props.loadResources : undefined;
+  const picker = useChatResourcePicker(loadResources);
+  const { close: closeResourceMenu } = picker;
+  const resourceTrigger = !streaming && !disabled ? picker.trigger : null;
 
   useEffect(() => {
     if (injectedText) {
       setText(injectedText);
+      closeResourceMenu();
       onConsumeInjected?.();
       requestAnimationFrame(() => taRef.current?.focus());
     }
-  }, [injectedText, onConsumeInjected]);
+  }, [injectedText, onConsumeInjected, closeResourceMenu]);
 
   // Auto-grow the textarea
   useEffect(() => {
@@ -108,17 +117,51 @@ export function ChatInput(props: Props) {
     const trimmed = text.trim();
     if (!trimmed && files.length === 0) return;
     if (props.imageAttachments) {
-      if (!await props.onSubmit(trimmed, files)) return;
+      if (!await props.onSubmit(trimmed, files, picker.selected)) return;
     } else {
       props.onSubmit(trimmed, files[0] ?? null);
     }
     setText('');
     setFiles([]);
     setError(null);
+    picker.clear();
+  };
+
+  const pickResource = (item: ChatResource) => {
+    if (!resourceTrigger) return;
+    const { start, end } = resourceTrigger;
+    setText(text.slice(0, start) + text.slice(end));
+    picker.select(item);
+    requestAnimationFrame(() => {
+      taRef.current?.focus();
+      taRef.current?.setSelectionRange(start, start);
+    });
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (resourceTrigger) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeResourceMenu();
+        return;
+      }
+      if (picker.items.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        picker.setIndex((picker.activeIndex + step + picker.items.length) % picker.items.length);
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
+        const active = picker.items[picker.activeIndex];
+        if (active || (e.key === 'Enter' && picker.loading)) {
+          e.preventDefault();
+          if (active) pickResource(active);
+          return;
+        }
+      }
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void handleSubmit(e as unknown as FormEvent);
     }
@@ -126,7 +169,9 @@ export function ChatInput(props: Props) {
 
   return (
     <div className="border-t border-steel-200/70 bg-white/70 backdrop-blur-md px-4 sm:px-6 lg:px-10 py-4">
-      <form onSubmit={handleSubmit} className="mx-auto w-full max-w-3xl">
+      <form onSubmit={handleSubmit} className="relative mx-auto w-full max-w-3xl">
+        {resourceTrigger && <ChatResourceMenu id={resourceId} trigger={resourceTrigger} items={picker.items}
+          activeIndex={picker.activeIndex} setIndex={picker.setIndex} loading={picker.loading} error={picker.error} onPick={pickResource} />}
         <div
           className={cn(
             'rounded-2xl border bg-white shadow-soft transition-shadow',
@@ -134,6 +179,8 @@ export function ChatInput(props: Props) {
             error ? 'border-rose-300' : 'border-steel-200',
           )}
         >
+          {picker.selected.length > 0 && <ChatResourceTags items={picker.selected} onRemove={picker.remove}
+            disabled={streaming || disabled} className="max-h-32 overflow-y-auto px-3 pt-3" />}
           {files.length > 0 && (
             <div className="flex max-h-32 flex-wrap items-center gap-2 overflow-y-auto px-3 pt-3" aria-label="待发送附件">
               {files.map((file, index) => <div key={`${file.name}-${index}`} className="flex min-w-0 items-center gap-2 rounded-lg bg-steel-100 px-2.5 py-1.5 text-xs text-steel-700">
@@ -178,8 +225,14 @@ export function ChatInput(props: Props) {
             <textarea
               ref={taRef}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={event => { setText(event.currentTarget.value); picker.update(event.currentTarget); }}
+              onSelect={resourceTrigger ? event => picker.update(event.currentTarget) : undefined}
+              onClick={loadResources ? event => picker.update(event.currentTarget) : undefined}
+              onBlur={loadResources ? closeResourceMenu : undefined}
               onKeyDown={handleKeyDown}
+              aria-autocomplete={loadResources ? 'list' : undefined}
+              aria-controls={resourceTrigger ? resourceId : undefined}
+              aria-activedescendant={resourceTrigger && picker.items.length ? `${resourceId}-${picker.activeIndex}` : undefined}
               onPaste={props.imageAttachments ? handlePaste : undefined}
               rows={1}
               placeholder={streaming ? '智能体正在思考…' : (placeholder ?? '描述你的分析需求，回车发送，Shift+Enter 换行')}
@@ -225,7 +278,7 @@ export function ChatInput(props: Props) {
                 {busyText ?? '流式输出中'}
               </span>
             ) : (
-              <span className="hidden sm:inline">
+              <span className={loadResources ? 'inline' : 'hidden sm:inline'}>
                 {footerText ?? '支持自然语言提问 · 数据文件可选 · 关键决策将弹出人工确认'}
               </span>
             )}

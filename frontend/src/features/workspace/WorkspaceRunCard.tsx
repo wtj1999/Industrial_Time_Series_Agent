@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { Bot, Check, ChevronDown, Circle, Loader2, Terminal, UsersRound, X } from 'lucide-react';
+import { ChatResourceTags } from '@/components/chat/ChatResourcePicker';
 import { Markdown } from '@/components/chat/Markdown';
 import type { WorkspaceDelegation, WorkspaceRun, WorkspaceStep } from './api';
 import { WorkspaceImage } from './WorkspaceImage';
@@ -37,6 +38,7 @@ export const WorkspaceRunCard = memo(function WorkspaceRunCard({ run, spaceId, i
     <article className="space-y-3" aria-label="工作空间对话任务">
       <div className="flex justify-end">
         <div className="max-w-[88%] space-y-2 rounded-2xl rounded-tr-md bg-brand-50 px-4 py-3 text-sm leading-6 text-steel-900">
+          {!!run.resources?.length && <ChatResourceTags items={run.resources} />}
           <p className="whitespace-pre-wrap break-words">{run.query}</p>
           {userImages.length > 0 && <div className="grid max-w-sm grid-cols-2 gap-2" aria-label="图片附件">
             {userImages.map(path => <WorkspaceImage key={path} id={spaceId} path={path} revision={revision} caption={false} />)}

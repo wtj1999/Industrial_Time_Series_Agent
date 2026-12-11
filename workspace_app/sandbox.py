@@ -34,7 +34,7 @@ MAX_REQUIREMENTS = 24
 CONTAINER_OPTIONS = (
     '--detach', '--rm', '--pull=never', '--log-driver=none',
     '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
-    '--user=10001:10001', '--cpus=1', '--pids-limit=64',
+    '--user=10001:10001', '--cpus=1',
     '--ulimit=nofile=512:512', '--ulimit=core=0:0',
 )
 
@@ -222,7 +222,7 @@ class DockerSandbox(BaseSandbox):
                         '--label', f'industrial-ts.workspace.space={self._space_id}',
                         f'--network={self.network}',
                         *(['--add-host=host.docker.internal:host-gateway'] if os.name != 'nt' and self.network != 'none' else []),
-                        '--memory=2g', '--memory-swap=2g', '--shm-size=16m',
+                        '--pids-limit=1024', '--memory=2g', '--memory-swap=2g', '--shm-size=16m',
                         '--mount=type=volume,destination=/workspace',
                         '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777,nr_inodes=4096',
                         f'--tmpfs={PACKAGE_ROOT.as_posix()}:rw,nosuid,nodev,exec,size=1g,uid=10001,gid=10001,mode=0700,nr_inodes=65536',
@@ -348,7 +348,7 @@ class DockerSandbox(BaseSandbox):
         image = docker_call(['inspect', '--format', '{{.Image}}', self.id], seconds=8, limit=256).decode().strip()
         docker_call([
             'run', *CONTAINER_OPTIONS, '--init', '--name', self._downloader, '--label', 'industrial-ts.workspace.pip=true',
-            '--network=bridge', '--memory=1536m', '--memory-swap=1536m',
+            '--network=bridge', '--pids-limit=64', '--memory=1536m', '--memory-swap=1536m',
             '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=1g,mode=1777,nr_inodes=8192',
             '--workdir=/tmp', '--env=HOME=/tmp', *(f'--env={key}' for key in env),
             '--entrypoint=/bin/sleep', image, str(download_seconds + 40),

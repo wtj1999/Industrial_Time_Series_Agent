@@ -24,7 +24,7 @@ from agent_app.admin.workspace import workspace_router
 from .automation_schedule import AutomationCreate, AutomationPatch
 from .automations import AutomationDispatcher
 from .catalog import (
-    BUILTIN_SKILLS, EXPERT_TEMPLATES, SUBAGENT_LIBRARY, CollaborationSettings,
+    BUILTIN_SKILLS, EXPERT_TEMPLATES, SUBAGENT_LIBRARY, ChatResourceRef, CollaborationSettings,
     ExpertDefinition, ExpertProfileDefinition, ExpertSkillFile, ExpertWorkspace, Skill, expert_template, parse_skill,
 )
 from .knowledge.api import knowledge_router
@@ -147,6 +147,7 @@ class RunRequest(BaseModel):
     attachments: list[Annotated[str, StringConstraints(min_length=1, max_length=512)]] = Field(
         default_factory=list, max_length=MAX_FILES,
     )
+    resources: list[ChatResourceRef] = Field(default_factory=list, max_length=64)
 
 
 class SkillRequest(BaseModel):
@@ -555,6 +556,11 @@ def delete_account_skill(package_id: str, request: Request, owner: Owner):
     return Response(status_code=204)
 
 
+@app.get(PREFIX + '/{space_id}/resources')
+def chat_resources(space_id: str, request: Request, owner: Owner):
+    return request.app.state.store.chat_resources(owner, space_id)
+
+
 @app.post(PREFIX + '/{space_id}/runs', status_code=202)
 async def create_run(space_id: str, body: RunRequest, request: Request, owner: Owner):
     attachments = tuple(dict.fromkeys(checked_path(path) for path in body.attachments))
@@ -565,6 +571,7 @@ async def create_run(space_id: str, body: RunRequest, request: Request, owner: O
     query = body.query or '请查看附带的图片。'
     return await request.app.state.runner.start(
         owner, space_id, query, request.headers.get('authorization', ''), attachments=attachments,
+        resources=tuple(body.resources),
     )
 
 

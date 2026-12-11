@@ -1,4 +1,5 @@
 import { getAuthHeaders, handleUnauthorized } from '@/utils/user';
+import type { ChatResource, ChatResourceRef } from '@/components/chat/ChatResourcePicker';
 
 const BASE = '/api/workspace';
 const SPACES = '/spaces';
@@ -46,6 +47,7 @@ export interface WorkspaceRun {
   id: string;
   query: string;
   attachments?: string[];
+  resources?: ChatResource[];
   answer: string;
   status: 'running' | 'completed' | 'partial' | 'failed' | 'stopped';
   error: string | null;
@@ -259,6 +261,7 @@ export const listSpaces = (signal?: AbortSignal) => json<SpaceSummary[]>(SPACES,
 export const createSpace = () => json<SpaceSummary>(SPACES, { method: 'POST' });
 export const deleteSpace = (id: string) => request(spacePath(id), { method: 'DELETE' });
 export const readSpace = (id: string, signal?: AbortSignal) => json<WorkspaceDetail>(spacePath(id), { signal });
+export const listChatResources = (id: string, signal?: AbortSignal) => json<ChatResource[]>(`${spacePath(id)}/resources`, { signal });
 export const readCollaboration = (id: string, signal?: AbortSignal) =>
   json<WorkspaceCollaboration>(`${spacePath(id)}/collaboration`, { signal });
 export const saveCollaboration = (id: string, settings: WorkspaceCollaborationSettings) =>
@@ -353,8 +356,8 @@ export const installBuiltinSkill = (id: string) =>
   json<WorkspaceAccountSkill>(`${skillPath({ scope: 'builtin', id })}/install`, { method: 'POST' });
 export const installMarketSkill = (id: string) =>
   json<WorkspaceAccountSkill>(`${skillPath({ scope: 'market', id })}/install`, { method: 'POST' });
-export const startRun = (id: string, query: string, attachments: string[] = []) => json<WorkspaceRun>(`${spacePath(id)}/runs`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, attachments }),
+export const startRun = (id: string, query: string, attachments: string[] = [], resources: ChatResourceRef[] = []) => json<WorkspaceRun>(`${spacePath(id)}/runs`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, attachments, resources }),
 });
 export const readRun = (id: string, runId: string, signal?: AbortSignal) => json<WorkspaceRun>(runPath(id, runId), { signal });
 export const stopRun = (id: string, runId: string) => json<WorkspaceRun>(`${runPath(id, runId)}/stop`, { method: 'POST' });

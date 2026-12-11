@@ -13,13 +13,13 @@ from pydantic import AfterValidator
 
 from .sandbox_runtime import MIB, valid_path
 
-MAX_SKILL_PACKAGE_FILES = 512
-MAX_SKILL_PACKAGE_BYTES = 8 * MIB
+MAX_SKILL_PACKAGE_FILES = 2048
+MAX_SKILL_PACKAGE_BYTES = 64 * MIB
 MAX_ENCODED_BYTES = 4 * ((MAX_SKILL_PACKAGE_BYTES + 2) // 3 + MAX_SKILL_PACKAGE_FILES)
 MAX_SKILL_UPLOAD_BYTES = MAX_ENCODED_BYTES + MAX_SKILL_PACKAGE_FILES * 1024
 HTTP_OPERATIONS_FILE = 'http_operations.json'
 TOO_MANY_FILES = f'技能包最多包含 {MAX_SKILL_PACKAGE_FILES} 个文件'
-PACKAGE_TOO_LARGE = '技能包大小不能超过 8 MB'
+PACKAGE_TOO_LARGE = f'技能包大小不能超过 {MAX_SKILL_PACKAGE_BYTES // MIB} MB'
 
 
 def skill_file_text(data: bytes) -> str | None:
